@@ -1,0 +1,395 @@
+diff --git a/src/MainWindow.h b/src/MainWindow.h
+index 7dbfd82..7c9b722 100644
+--- a/src/MainWindow.h
++++ b/src/MainWindow.h
+@@ -292,6 +292,8 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
+ 
+     HWND hwndToolbar = nullptr;
+     ToolbarVirt* toolbarVirt = nullptr;
++    // Per window; survives DPI/theme changes that recreate the toolbar.
++    int workspaceMode = 0;
+     HWND hwndMenuReBar = nullptr;
+     HWND hwndMenuToolbar = nullptr;
+     // the search input of the active find UI (compact bar or floating window)
+diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
+index 567a088..19c1c97 100644
+--- a/src/Toolbar.cpp
++++ b/src/Toolbar.cpp
+@@ -57,6 +57,7 @@
+ #include "ReadAloud.h"
+ #include "Toolbar.h"
+ #include "ToolbarCommon.h"
++#include "WorkspaceToolbarModel.h"
+ 
+ // https://docs.microsoft.com/en-us/windows/win32/controls/toolbar-control-reference
+ 
+@@ -154,6 +155,13 @@ VirtCtrl* ToolbarItemFromPoint(MainWindow* win, Point pt) {
+             return w;
+         }
+     }
++    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() == Visibility::Visible) {
++        for (VirtCtrl* w : tb->workspaceItems) {
++            if (w->GetVisibility() == Visibility::Visible && w->BoundsInWindow().Contains(pt)) {
++                return w;
++            }
++        }
++    }
+     if (tb->pageTotal && tb->pageTotal->GetVisibility() == Visibility::Visible &&
+         tb->pageTotal->BoundsInWindow().Contains(pt)) {
+         return tb->pageTotal;
+@@ -337,6 +345,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
+     ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
+ }
+ 
++// Defined next to the workspace strip construction, after the theme helpers.
++static bool UpdateWorkspaceToolbar(MainWindow*, AppCommandCtx*);
++static void RefreshWorkspaceColors(MainWindow*);
++
+ // TODO: this is called too often
+ // TODO: also set checked state instead of calling SetToolbarButtonCheckedState() all over
+ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -444,7 +456,12 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+         }
+     }
+ 
+-    if (visibilityChanged || annotVisibilityChanged) {
++    bool workspaceLayoutChanged = UpdateWorkspaceToolbar(win, ctx);
++    if (workspaceLayoutChanged) {
++        ToolbarSetHeight(win, ToolbarDyForWidth(win, HwndClientRect(win->hwndToolbar).dx));
++        ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
++    }
++    if (visibilityChanged || annotVisibilityChanged || workspaceLayoutChanged) {
+         VirtHost* host = ToolbarHost(win);
+         if (host) {
+             if (host->vroot) {
+@@ -457,7 +474,7 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+ 
+     // reposition the floating find bar over the search icon (and hide it if the
+     // current document doesn't support find) when toolbar buttons change
+-    if (setButtonsVisibility) {
++    if (setButtonsVisibility || workspaceLayoutChanged) {
+         FindBarReposition(win);
+     }
+ 
+@@ -559,6 +576,21 @@ static int ToolbarNaturalWidth(MainWindow* win) {
+         dx = tb->rowDy * 8;
+     }
+     dx += 2 * DpiScale(kToolbarRowPadX);
++    // In overlay mode use the natural width of the visible workspace
++    // buttons too. Wrap still handles windows narrower than this width.
++    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() == Visibility::Visible) {
++        int workspaceDx = 0;
++        int visible = 0;
++        for (int i = 0; i < tb->workspaceRow->LayoutChildCount(); i++) {
++            ILayout* child = tb->workspaceRow->LayoutChildAt(i);
++            if (child && child->GetVisibility() != Visibility::Collapse) {
++                workspaceDx += child->MinIntrinsicWidth(tb->rowDy);
++                visible++;
++            }
++        }
++        workspaceDx += std::max(0, visible - 1) * tb->workspaceRow->colGap;
++        dx = std::max(dx, workspaceDx + 2 * DpiScale(kToolbarRowPadX));
++    }
+     // the Edit PDF row, when shown, can be wider than the buttons row (#6587)
+     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
+         dx = std::max(dx, tb->annotationRow->MinIntrinsicWidth(tb->rowDy));
+@@ -946,6 +978,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+         ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, fg, TbBgColor());
+         ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, dis, TbBgColor());
+     }
++    RefreshWorkspaceColors(win);
+     if (tb->pageLabel) {
+         tb->pageLabel->SetColor(kColText, TbTextColor());
+     }
+@@ -2729,6 +2762,141 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+     return sep;
+ }
+ 
++// A single extra native row: four workspace selectors and the active
++// group's actions. Its own ids avoid duplicate tooltip/hover registrations
++// with the old toolbar. Clicking an action dispatches the original command.
++static Str WorkspaceLabel(const char* label, const char* ru) {
++    return str::Eq(trans::GetCurrentLangCode(), StrL("ru")) ? Str(ru) : Tr(label);
++}
++
++static void RefreshWorkspaceColors(MainWindow* win) {
++    ToolbarVirt* tb = win->toolbarVirt;
++    if (!tb) {
++        return;
++    }
++    for (VirtCtrl* w : tb->workspaceItems) {
++        ApplyToolbarItemColors(w);
++        if (WorkspaceIsModeId(w->id)) {
++            bool selected = (w->id - kWorkspaceModeId) == win->workspaceMode;
++            w->SetColor(kColBtnBg, selected ? TbSelectedColor() : kColorTransparent);
++            w->SetColor(kColBtnBgHover, selected ? TbSelectedColor() : TbHoverColor());
++        }
++    }
++}
++
++static bool WorkspaceActionEnabled(MainWindow* win, AppCommandCtx* ctx, int cmdId) {
++    // Respect permissions, document type and existing tool/command gates.
++    // Leave the action visible (but gray) when it cannot run.
++    return ctx->isDocLoaded && ctx->isPdf && IsCmdAvailable(win, cmdId, ctx) && IsCmdEnabled(win, cmdId, ctx) &&
++           (!IsPlacingAnnotation(win) || cmdId == CmdToggleEditPDF);
++}
++
++static bool UpdateWorkspaceToolbar(MainWindow* win, AppCommandCtx* ctx) {
++    ToolbarVirt* tb = win->toolbarVirt;
++    if (!tb || !tb->workspaceContainer) {
++        return false;
++    }
++    bool layoutChanged = false;
++    auto setVisibility = [&](ILayout* w, Visibility want) {
++        if (w->GetVisibility() != want) {
++            w->SetVisibility(want);
++            layoutChanged = true;
++        }
++    };
++    setVisibility(tb->workspaceContainer, ctx->isDocLoaded && ctx->isPdf ? Visibility::Visible : Visibility::Collapse);
++    for (VirtCtrl* w : tb->workspaceItems) {
++        int index = WorkspaceActionIndex(w->id);
++        if (index < 0) {
++            continue;
++        }
++        bool visible = WorkspaceActionVisible(index, win->workspaceMode);
++        setVisibility(w, visible ? Visibility::Visible : Visibility::Collapse);
++        bool enabled = visible && WorkspaceActionEnabled(win, ctx, kWorkspaceActions[index].command);
++        if (w->IsEnabled() != enabled) {
++            w->SetIsEnabled(enabled);
++        }
++    }
++    return layoutChanged;
++}
++
++static void OnWorkspaceButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
++    VirtCtrl* w = ev->target;
++    ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
++    if (!w || !tb || ev->button != 0 || !w->IsEnabled()) {
++        return;
++    }
++    AppCommandCtx ctx = NewAppCommandCtx(win, Point{0, 0});
++    if (!ctx.isDocLoaded || !ctx.isPdf) {
++        return;
++    }
++    if (WorkspaceIsModeId(w->id)) {
++        ev->didHandle = true;
++        int mode = w->id - kWorkspaceModeId;
++        if (mode == win->workspaceMode) {
++            return;
++        }
++        HideToolbarHoverDropdown(win);
++        win->workspaceMode = mode;
++        UpdateWorkspaceToolbar(win, &ctx);
++        RefreshWorkspaceColors(win);
++        ToolbarSetHeight(win, ToolbarDyForWidth(win, HwndClientRect(win->hwndToolbar).dx));
++        tb->host->Relayout();
++        tb->host->Invalidate(true);
++        ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
++        FindBarReposition(win);
++        return;
++    }
++    int index = WorkspaceActionIndex(w->id);
++    if (!WorkspaceActionVisible(index, win->workspaceMode)) {
++        return;
++    }
++    int cmdId = kWorkspaceActions[index].command;
++    if (!WorkspaceActionEnabled(win, &ctx, cmdId)) {
++        return;
++    }
++    HideToolbarHoverDropdown(win);
++    ToolbarPostCommand(win, cmdId);
++    ev->didHandle = true;
++}
++
++static bool WorkspacePrototypeEnabled();
++
++static ILayout* BuildWorkspaceRow(MainWindow* win, int padX) {
++    ToolbarVirt* tb = win->toolbarVirt;
++    auto* row = new Wrap();
++    row->alignCross = CrossAxisAlign::CrossCenter;
++    row->rtl = IsUIRtl();
++    row->colGap = DpiScale(2);
++    row->rowGap = DpiScale(2);
++    tb->workspaceRow = row;
++    auto add = [&](int id, Str label, bool mode) {
++        auto* b = new VirtButton(label, tb->platformFont);
++        b->id = id;
++        b->isRtl = row->rtl;
++        b->cornerRadius = DpiScale(5);
++        b->textPadding = {DpiScale(5), DpiScale(9), DpiScale(5), DpiScale(9)};
++        b->SetTooltip(mode ? label : ToolbarTipTemp(kWorkspaceActions[WorkspaceActionIndex(id)].command, label, false));
++        b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
++        VecAppend(tb->workspaceItems, (VirtCtrl*)b);
++        row->AddChild(b);
++    };
++    for (int i = 0; i < kWorkspaceModeCount; i++) {
++        const auto& mode = kWorkspaceModes[i];
++        add(kWorkspaceModeId + i, WorkspaceLabel(mode.label, mode.labelRu), true);
++    }
++    row->AddChild(MakeToolbarSeparator(tb->rowDy));
++    for (int i = 0; i < kWorkspaceActionCount; i++) {
++        const auto& action = kWorkspaceActions[i];
++        add(kWorkspaceActionId + i, WorkspaceLabel(action.label, action.labelRu), false);
++    }
++    tb->workspaceContainer = new Padding(row, Insets{DpiScale(2), padX, DpiScale(2), padX});
++    RefreshWorkspaceColors(win);
++    // Defer document availability checks until the normal toolbar update,
++    // after the host has installed the layout.
++    tb->workspaceContainer->SetVisibility(Visibility::Collapse);
++    return tb->workspaceContainer;
++}
++
+ static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
+ 
+ // (re)build the tree of virtual controls the toolbar is made of, one per button
+@@ -2741,6 +2909,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+     VecReset(tb->annotationItems);
+     tb->annotationRow = nullptr;
+     tb->buttonRow = nullptr;
++    tb->workspaceRow = nullptr;
++    tb->workspaceContainer = nullptr;
++    VecReset(tb->workspaceItems);
+     tb->pageLabel = nullptr;
+     tb->pageLabel2 = nullptr;
+     tb->pageTotal = nullptr;
+@@ -2901,6 +3072,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+     root->alignCross = CrossAxisAlign::Stretch;
+     int padX = DpiScale(kToolbarRowPadX);
+     root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
++    if (WorkspacePrototypeEnabled()) {
++        root->AddChild(BuildWorkspaceRow(win, padX));
++    }
+     tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
+     tb->annotationRow->SetVisibility(Visibility::Collapse);
+     root->AddChild(tb->annotationRow);
+@@ -3033,6 +3207,13 @@ void RebuildToolbarsForLayout() {
+ // part of the toolbar, eating the click that dismissed a drop-down menu, and
+ // reaching the frame and canvas windows (which are not VirtHosts yet).
+ 
++// Session-only A/B switch. No preference schema or settings migration.
++static bool WorkspacePrototypeEnabled() {
++    wchar_t value[2] = {};
++    DWORD n = GetEnvironmentVariableW(L"SUMATRA_WORKSPACE_PROTOTYPE", value, 2);
++    return !(n == 1 && value[0] == L'0');
++}
++
+ //--- the frame and the canvas are still plain HWNDs
+ 
+ // canvas rectangle in frame-client coordinates
+@@ -3081,6 +3262,9 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+     // the Padding around the buttons
+     int rowDx = std::max(dx - DpiScale(8), 1);
+     int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
++    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() != Visibility::Collapse) {
++        dy += tb->workspaceContainer->MinIntrinsicHeight(dx);
++    }
+     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
+         dy += tb->rowDy;
+     }
+diff --git a/src/Toolbar.h b/src/Toolbar.h
+index 1d87d0b..78750ed 100644
+--- a/src/Toolbar.h
++++ b/src/Toolbar.h
+@@ -148,6 +148,10 @@ struct ToolbarVirt {
+     ILayout* annotationRow = nullptr;
+     // the main buttons; wraps onto more rows when the window is narrow
+     Wrap* buttonRow = nullptr;
++    // Workspace strip: non-owning pointers; root layout owns the controls.
++    Wrap* workspaceRow = nullptr;
++    ILayout* workspaceContainer = nullptr;
++    Vec<VirtCtrl*> workspaceItems;
+     VirtText* pageLabel = nullptr;
+     VirtText* pageLabel2 = nullptr; // "Page:" before pageEdit, only for HasChapters() docs
+     ToolbarPageTotal* pageTotal = nullptr;
+diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
+new file mode 100644
+index 0000000..fb20c64
+--- /dev/null
++++ b/src/WorkspaceToolbarModel.h
+@@ -0,0 +1,85 @@
++/* License: GPLv3 */
++
++#pragma once
++
++// Native Windows workspace prototype. The UI owns no PDF data: these are
++// groups of existing commands, not a second implementation of the tools.
++// Include after Commands.h.
++enum class WorkspaceMode {
++    View,
++    Drawing,
++    Review,
++    Pages,
++};
++
++struct WorkspaceModeInfo {
++    WorkspaceMode mode;
++    const char* label;
++    const char* labelRu;
++};
++
++inline constexpr WorkspaceModeInfo kWorkspaceModes[] = {
++    {WorkspaceMode::View, "View", "Просмотр"},
++    {WorkspaceMode::Drawing, "Drawing", "Чертёж"},
++    {WorkspaceMode::Review, "Review", "Проверка"},
++    {WorkspaceMode::Pages, "Pages", "Листы"},
++};
++
++struct WorkspaceActionInfo {
++    WorkspaceMode mode;
++    int command;
++    const char* label;
++    const char* labelRu;
++};
++
++inline constexpr WorkspaceActionInfo kWorkspaceActions[] = {
++    {WorkspaceMode::View, CmdToggleBookmarks, "Bookmarks", "Закладки"},
++    {WorkspaceMode::View, CmdToggleThumbnails, "Thumbnails", "Миниатюры"},
++    {WorkspaceMode::View, CmdToggleSplitView, "Split view", "Два вида"},
++    {WorkspaceMode::View, CmdFindInFiles, "Search files", "Поиск по PDF"},
++    {WorkspaceMode::View, CmdProperties, "Properties", "Свойства"},
++
++    {WorkspaceMode::Drawing, CmdMeasure, "Measure", "Измерить"},
++    {WorkspaceMode::Drawing, CmdToggleLayers, "Layers", "Слои"},
++    {WorkspaceMode::Drawing, CmdToggleLineWeights, "Line weights", "Толщина линий"},
++    {WorkspaceMode::Drawing, CmdToggleEngineeringDrawingEnhance, "Enhance drawing", "Чёткость"},
++    {WorkspaceMode::Drawing, CmdZoomToSelection, "Zoom selection", "Зум выделения"},
++
++    {WorkspaceMode::Review, CmdToggleEditPDF, "Mark up", "Разметка"},
++    {WorkspaceMode::Review, CmdFindAnnotation, "Comments", "Замечания"},
++    {WorkspaceMode::Review, CmdReviewAnnotations, "Review status", "Статусы"},
++    {WorkspaceMode::Review, CmdCompareWithFile, "Compare", "Сравнить"},
++    {WorkspaceMode::Review, CmdRevisionOverlay, "Revision overlay", "Наложение"},
++
++    {WorkspaceMode::Pages, CmdMergePDF, "Merge PDFs", "Объединить"},
++    {WorkspaceMode::Pages, CmdInsertPdfPages, "Insert", "Вставить"},
++    {WorkspaceMode::Pages, CmdPdfExtractPages, "Extract", "Извлечь"},
++    {WorkspaceMode::Pages, CmdPdfReplacePages, "Replace", "Заменить"},
++    {WorkspaceMode::Pages, CmdRotatePdfPageRight, "Rotate page", "Повернуть лист"},
++};
++
++constexpr int kWorkspaceModeCount = sizeof(kWorkspaceModes) / sizeof(kWorkspaceModes[0]);
++constexpr int kWorkspaceActionCount = sizeof(kWorkspaceActions) / sizeof(kWorkspaceActions[0]);
++
++// UI-only ids: never passed to WM_COMMAND. Leave PageInfoId (+16) and
++// WarningMsgId (+17) alone; custom commands start at CmdFirstCustom.
++constexpr int kWorkspaceModeId = CmdLast + 20;
++constexpr int kWorkspaceActionId = kWorkspaceModeId + kWorkspaceModeCount;
++static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
++
++constexpr bool WorkspaceIsModeId(int id) {
++    return id >= kWorkspaceModeId && id < kWorkspaceActionId;
++}
++
++constexpr int WorkspaceActionIndex(int id) {
++    return id >= kWorkspaceActionId && id < kWorkspaceActionId + kWorkspaceActionCount ? id - kWorkspaceActionId : -1;
++}
++
++constexpr WorkspaceMode WorkspaceModeFromIndex(int index) {
++    return index >= 0 && index < kWorkspaceModeCount ? kWorkspaceModes[index].mode : WorkspaceMode::View;
++}
++
++constexpr bool WorkspaceActionVisible(int actionIndex, int selectedMode) {
++    return actionIndex >= 0 && actionIndex < kWorkspaceActionCount &&
++           kWorkspaceActions[actionIndex].mode == WorkspaceModeFromIndex(selectedMode);
++}

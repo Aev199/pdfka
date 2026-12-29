@@ -1,0 +1,36 @@
+#requires -Version 7.0
+param([string]$SourceDir = (Join-Path $PSScriptRoot 'upstream'))
+$ErrorActionPreference = 'Stop'
+$revision = 'e0b8da4bdb40942cfa0474404fbdc1a09fafe81e'
+$patch = Join-Path $PSScriptRoot 'patches/workspace-prototype-e0b8da4.patch'
+$dist = Join-Path $PSScriptRoot 'dist'
+function Invoke-PdfkaProcess([string]$Program, [string[]]$Arguments) {
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$Program $Arguments failed ($LASTEXITCODE)" }
+}
+if (Test-Path -LiteralPath $SourceDir) { throw "Choose a new -SourceDir. Already exists: $SourceDir" }
+New-Item -ItemType Directory -Path $SourceDir | Out-Null
+Push-Location -LiteralPath $SourceDir
+try {
+    Invoke-PdfkaProcess git @('init','-q')
+    Invoke-PdfkaProcess git @('config','core.autocrlf','false')
+    Invoke-PdfkaProcess git @('fetch','--depth=1','--no-tags','https://github.com/sumatrapdfreader/sumatrapdf.git',$revision)
+    Invoke-PdfkaProcess git @('checkout','--detach','FETCH_HEAD')
+    if ((git rev-parse HEAD) -ne $revision) { throw 'Unexpected upstream revision' }
+    Invoke-PdfkaProcess git @('apply','--check',$patch)
+    Invoke-PdfkaProcess git @('apply','--index',$patch)
+    Invoke-PdfkaProcess git @('diff','--cached','--check')
+    $expected = @('src/MainWindow.h','src/Toolbar.cpp','src/Toolbar.h','src/WorkspaceToolbarModel.h')
+    if (Compare-Object $expected @(git diff --cached --name-only)) { throw 'Unexpected patch scope' }
+    Invoke-PdfkaProcess bun @('cmd/build.ts','-rel')
+    New-Item -ItemType Directory -Path $dist -Force | Out-Null
+    foreach ($file in @('SumatraPDF.exe','libsumatrapdf.dll')) {
+        Copy-Item -LiteralPath "out/rel64/$file" -Destination $dist -Force
+    }
+    Copy-Item -Path 'COPYING*','AUTHORS*' -Destination $dist -Force
+    Copy-Item -LiteralPath $patch -Destination $dist -Force
+    Copy-Item -Path "$PSScriptRoot/launch/*.cmd","$PSScriptRoot/README.md" -Destination $dist -Force
+    @("SumatraPDF $revision","PDFka $env:GITHUB_SHA") | Set-Content "$dist/versions.txt"
+} finally {
+    Pop-Location
+}

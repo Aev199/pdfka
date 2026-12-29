@@ -1,0 +1,36 @@
+name: PDFka Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'patches/**'
+      - 'launch/**'
+      - 'build.ps1'
+      - '.github/workflows/windows.yml'
+      - 'tests/**'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - name: Build native Release x64
+        shell: pwsh
+        run: ./build.ps1
+      - name: Check workspace commands
+        run: python tests/test_workspace_model.py upstream
+      - name: Upstream unit tests
+        working-directory: upstream
+        run: bun cmd/run-unit-tests.ts -dbg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PDFka-win64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
