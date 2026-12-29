@@ -41,11 +41,20 @@ foreach ($mode in 1,0) {
         $r | Out-File "shots/bounds-$mode.txt"
         if ($mode) {
             Save-PdfkaWindow $bar "view" 2
-            if (($r[2]-$r[0]) -lt 650 -or ($r[3]-$r[1]) -gt 160 -or ($r[3]-$r[1]) -lt 50) {
+            $frame = [int[]]::new(4)
+            [Win]::GetWindowRect($h,$frame)
+            if ([Math]::Abs(($frame[2]-$frame[0])-($r[2]-$r[0])) -gt 32 -or ($r[3]-$r[1]) -gt 160 -or ($r[3]-$r[1]) -lt 50) {
                 throw "Unexpected toolbar bounds: $r"
             }
-            foreach ($x in 118,198,275,42) {
-                $pt = (54*65536)+$x
+            # Normal Maximize command after the untouched direct-open capture.
+            [Win]::SendMessage($h,274,61488,0)
+            Start-Sleep -Seconds 2
+            Save-PdfkaWindow $h "maximized" 2
+            [Win]::GetWindowRect($bar,$r)
+            $r | Out-File "shots/max-bounds.txt"
+            $y = $r[3]-$r[1]-17
+            foreach ($x in 118,186,252,42) {
+                $pt = ($y*65536)+$x
                 [Win]::SendMessage($bar,512,0,$pt)
                 [Win]::SendMessage($bar,513,1,$pt)
                 [Win]::SendMessage($bar,514,0,$pt)

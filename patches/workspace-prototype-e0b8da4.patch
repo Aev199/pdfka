@@ -12,7 +12,7 @@ index 7dbfd82..7c9b722 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..ae2088a 100644
+index 567a088..6b9e5a7 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,7 @@
@@ -102,7 +102,7 @@ index 567a088..ae2088a 100644
      if (tb->pageLabel) {
          tb->pageLabel->SetColor(kColText, TbTextColor());
      }
-@@ -2729,6 +2763,199 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2763,200 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -118,6 +118,7 @@ index 567a088..ae2088a 100644
 +    using VirtButton::VirtButton;
 +    Pixmap* glyph = nullptr;
 +    Pixmap* muted = nullptr;
++    bool compact = false;
 +    void Paint(VirtPaintCtx& ctx) override {
 +        VirtButton::Paint(ctx);
 +        auto* px = IsEnabled() ? glyph : muted;
@@ -302,7 +303,7 @@ index 567a088..ae2088a 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +2968,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +2969,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -312,7 +313,7 @@ index 567a088..ae2088a 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2901,6 +3131,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3132,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -322,7 +323,7 @@ index 567a088..ae2088a 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2937,7 +3170,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3171,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -331,7 +332,7 @@ index 567a088..ae2088a 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -3033,6 +3266,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3267,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -345,11 +346,22 @@ index 567a088..ae2088a 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3081,6 +3321,9 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3081,6 +3322,20 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
 +    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() != Visibility::Collapse) {
++        // Keep the command names in tooltips even when the row is icon-only.
++        bool compact = dx < DpiScale(920);
++        for (auto* w : tb->workspaceItems) {
++            int idx = WorkspaceActionIndex(w->id);
++            if (idx < 0) continue;
++            auto* button = static_cast<WorkspaceButton*>(w);
++            if (button->compact == compact) continue;
++            button->compact = compact;
++            const auto& action = kWorkspaceActions[idx];
++            button->SetText(compact ? Str{} : WorkspaceLabel(action.label, action.labelRu));
++        }
 +        dy += tb->workspaceContainer->MinIntrinsicHeight(dx);
 +    }
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
