@@ -32,17 +32,17 @@ foreach ($mode in 1,0) {
         Start-Sleep -Seconds 5
         $p.Refresh()
         $h = $p.MainWindowHandle
-        if (!$h) { throw "Missing frame, exit code $($p.ExitCode)" }
+        if ($h -eq [IntPtr]::Zero) { throw "Missing frame, exit code $($p.ExitCode)" }
         Save-PdfkaWindow $h "open-$mode" 2
         $bar = [Win]::FindWindowEx($h,0,'SUMATRA_VIRT_TOOLBAR',$null)
-        if (!$bar) { throw 'No toolbar' }
+        if ($bar -eq [IntPtr]::Zero) { throw 'No toolbar' }
         $r = [int[]]::new(4)
         [Win]::GetWindowRect($bar,$r)
         $r | Out-File "shots/bounds-$mode.txt"
         $top = [Win]::FindWindowEx($h,0,'PDFKA_WORKSPACE',$null)
-        if (!$mode -and $top) { throw 'Classic launcher created workspace' }
+        if (!$mode -and ($top -ne [IntPtr]::Zero)) { throw 'Classic launcher created workspace' }
         if ($mode) {
-            if (!$top) { throw 'Missing workspace' }
+            if ($top -eq [IntPtr]::Zero) { throw 'Missing workspace' }
             $nav = $bar
             $bar = $top
             $bottom = [int[]]::new(4)

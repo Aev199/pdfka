@@ -81,7 +81,7 @@ index 5a7b9a4..995787e 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..7cc5113 100644
+index 567a088..650d429 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,7 @@
@@ -499,6 +499,27 @@ index 567a088..7cc5113 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3373,20 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+     }
+     // the Padding around the buttons
+     int rowDx = std::max(dx - DpiScale(8), 1);
++    // Keep page/zoom controls reachable in a narrow side-by-side window.
++    // Only tighten the built-in layout. Preserve custom sizing and classic.
++    if (tb->workspaceHost && str::IsEmptyOrWhiteSpace(gSettings->toolbarCustomLayout)) {
++        bool narrow = dx < DpiScale(670) && tb->workspaceContainer &&
++                      tb->workspaceContainer->GetVisibility() == Visibility::Visible;
++        for (int i = 0; i < len(tb->items); i++) {
++            auto* w = tb->items[i];
++            if (auto* icon = AsVirtIconButton(w)) {
++                icon->padding.left = icon->padding.right = DpiScale(narrow ? 1 : 4);
++            } else if (GetToolbarButtonInfoByIdx(i).cmdId == 0) {
++                static_cast<VirtCustom*>(w)->idealSize.dx = DpiScale(narrow ? 3 : 12);
++            }
++        }
++    }
+     int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
+     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
+         dy += tb->rowDy;
 diff --git a/src/Toolbar.h b/src/Toolbar.h
 index 1d87d0b..67c32a2 100644
 --- a/src/Toolbar.h
