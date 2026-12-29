@@ -1,0 +1,41 @@
+let stream='1 1 1 rg 0 0 1400 760 re f 0 0 0 rg 0 0 0 RG 1 w 20 20 1360 720 re S\n';
+function line(s){stream+=s+'\n'}
+function label(x,y,s,z=10){line('BT /F '+z+' Tf '+x+' '+y+' Td ('+s+') Tj ET')}
+line('q 35 95 1330 630 re W n .75 .79 .78 RG .45 w')
+for(let i=50;i<1400;i+=100)line(i+' 95 m '+i+' 725 l S')
+for(let i=100;i<730;i+=100)line('35 '+i+' m 1365 '+i+' l S')
+line('.66 .45 .28 RG .65 w')
+for(let y=-50;y<890;y+=19){
+  line('0 '+y+' m 280 '+(y+125)+' 450 '+(y-155)+' 730 '+(y-25)+' c 1030 '+(y+140)+' 1120 '+(y-96)+' 1400 '+(y+38)+' c S')
+}
+line('q .978 .208 -.208 .978 90 -140 cm')
+for(let [w,c] of [[91,'.27 .28 .29'],[88,'.95 .95 .94'],[68,'.37 .38 .38'],[66,'1 1 1']]){
+  line(c+' RG '+w+' w -100 435 m 1550 435 l S 730 -100 m 730 1150 l S')
+}
+line('.2 .25 .25 RG .8 w [12 7] 0 d -100 435 m 1550 435 l S 730 -100 m 730 1150 l S [] 0 d')
+for(let x of [70,280,490,840,1050,1260])for(let y of [110,280,525,690]){
+  line('1 w .92 .92 .9 rg '+x+' '+y+' 148 80 re B 0 0 0 rg')
+  label(x+54,y+36,'B-'+(1+Math.floor(x/10+y/5)),13)
+  line('.45 w '+(x-10)+' '+(y-10)+' 168 100 re S')
+  for(let t=0;t<5;t++) {
+    let a=x+t*34,b=y-32
+    line('.18 .43 .24 RG '+a+' '+b+' m '+(a+10)+' '+(b+10)+' l '+a+' '+(b+20)+' l '+(a-10)+' '+(b+10)+' l h S .2 .25 .25 RG')
+  }
+}
+for(let [y,c] of [[374,'0 .35 .85'],[386,'.85 .15 .12'],[496,'0 .52 .48']]){
+  line(c+' RG 1.7 w -80 '+y+' m 1560 '+y+' l S')
+  for(let x=25;x<1450;x+=105){
+    line('1 1 1 rg '+x+' '+(y-4)+' 8 8 re B 0 0 0 rg')
+    label(x+12,y+3,(125+x/340+y/110).toFixed(2),9)
+  }
+}
+line('Q Q')
+label(42,54,'PDFka    /    SITE PLAN     1:500',20)
+label(940,55,'SYNTHETIC DRAWING      |      A-01      |      01 / 01',14)
+let pdf='%PDF-1.4\n',offset=[]
+for(let obj of ['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>','<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1400 760] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>','<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream','<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']){
+  offset.push(pdf.length); pdf+=offset.length+' 0 obj\n'+obj+'\nendobj\n'
+}
+const pos=pdf.length
+pdf+='xref\n0 6\n0000000000 65535 f \n'+offset.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+pos+'\n%%EOF\n'
+require('fs').writeFileSync('Site-plan.pdf',pdf)

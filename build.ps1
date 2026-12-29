@@ -22,6 +22,8 @@ try {
     Invoke-PdfkaProcess git @('diff','--cached','--check')
     $expected = @('src/MainWindow.h','src/Toolbar.cpp','src/Toolbar.h','src/WorkspaceToolbarModel.h')
     if (Compare-Object $expected @(git diff --cached --name-only)) { throw 'Unexpected patch scope' }
+    New-Item -ItemType Directory -Path '.work' -Force | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot/locale/ru.txt" -Destination '.work/translations.txt'
     Invoke-PdfkaProcess bun @('cmd/build.ts','-rel')
     New-Item -ItemType Directory -Path $dist -Force | Out-Null
     foreach ($file in @('SumatraPDF.exe','libsumatrapdf.dll')) {

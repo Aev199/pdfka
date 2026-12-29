@@ -1,0 +1,66 @@
+PDFka
+ru
+:Home
+ru:Главная
+:Page:
+ru:Стр.
+:Open
+ru:Открыть
+:Print
+ru:Печать
+:Previous Page
+ru:Предыдущая страница
+:Next Page
+ru:Следующая страница
+:Back
+ru:Назад
+:Forward
+ru:Вперёд
+:Find
+ru:Найти
+:Find:
+ru:Найти:
+:Find Next
+ru:Найти далее
+:Find Previous
+ru:Найти ранее
+:Edit PDF
+ru:Разметка PDF
+:Zoom In
+ru:Приблизить
+:Zoom Out
+ru:Отдалить
+:Custom Zoom
+ru:Масштаб
+:Fit Width and Show Pages Continuously
+ru:По ширине, непрерывно
+:Fit a Single Page
+ru:Лист целиком
+:Rotate &Left
+ru:Повернуть в&лево
+:Rotate &Right
+ru:Повернуть в&право
+:Bookmarks
+ru:Закладки
+:Thumbnails
+ru:Миниатюры
+:Layers
+ru:Слои
+:Properties
+ru:Свойства
+:Measure
+ru:Измерить
+:Close
+ru:Закрыть
+:Cancel
+ru:Отмена
+:Save
+ru:Сохранить
+:Open a document
+ru:Открыть документ
+:Frequently Read
+ru:Часто открываемые
+:All Tools
+ru:Все инструменты
+:Toggle Sidebar
+ru:Боковая панель
