@@ -7,6 +7,20 @@ public class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,[Out] int[] rect);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr prev,string cls,IntPtr title);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW",ExactSpelling=true)]
+  static extern IntPtr SendText(IntPtr h,int msg,IntPtr w,string text);
+  [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  public static bool SelectScale(IntPtr dock) {
+    IntPtr combo = IntPtr.Zero;
+    while ((combo=FindWindowEx(dock,combo,"ComboBox",IntPtr.Zero)) != IntPtr.Zero) {
+      var idx=SendText(combo,0x158,new IntPtr(-1),"1:500"); // CB_FINDSTRINGEXACT
+      if (idx.ToInt64()<0) continue;
+      if (SendMessage(combo,0x14E,idx,IntPtr.Zero)!=idx) return false;
+      SendMessage(dock,0x111,new IntPtr((GetDlgCtrlID(combo)&65535) | (1<<16)),combo);
+      return true;
+    }
+    return false;
+  }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
 '@
@@ -80,6 +94,7 @@ foreach ($mode in 1,0) {
                 [Win]::GetWindowRect($canvas,$sheet)
                 if ($sheet[2] -gt $panel[0]) { throw 'The measurement dock overlaps the canvas' }
                 if ($pass -eq 1) {
+                    if (![Win]::SelectScale($dock)) { Write-Warning '1:500 preset unavailable, measuring in PDF points' }
                     $width = $sheet[2] - $sheet[0]
                     $height = $sheet[3] - $sheet[1]
                     foreach ($fraction in 0.34,0.62) {

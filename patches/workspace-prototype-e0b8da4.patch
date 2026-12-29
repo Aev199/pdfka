@@ -95,19 +95,47 @@ index 7dbfd82..ec829c3 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..1cb94b1 100644
+index a2a7c81..1b04d83 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
-@@ -32,6 +32,8 @@
+@@ -10,6 +10,7 @@
+ #include "gui/win/WinGui.h"
+ #include "gui/PlatformFont.h"
+ #include "gui/Gfx.h"
++#include "gui/GuiColors.h"
+ #include "gui/VirtCtrl.h"
+ #include "Settings.h"
+ #include "AppSettings.h"
+@@ -32,6 +33,9 @@
  #include "MeasurementToolbarCommon.h"
  #include "MeasurementToolbar.h"
  
 +bool PdfkaMeasurementFits(int width, int height);
++PlatformFont* PdfkaReadoutFont();
 +
  // The Measure window: pick a tool, then click points on the page. Points are
  // kept in page coordinates, so zooming, scrolling or rotating between clicks
  // doesn't move them, and finished measurements stay on the page, labeled,
-@@ -65,6 +67,7 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+@@ -46,6 +50,18 @@
+ // Clicks snap to the ends and corners of the page's vector lines.
+ // Ctrl + click deletes a measurement.
+ 
++struct PdfkaReadout final : VirtText {
++    using VirtText::VirtText;
++    void Paint(VirtPaintCtx& ctx) override {
++        if (GetPropW(GetAncestor(GetHwnd(), GA_ROOT), L"PDFka.Light")) {
++            ctx.gfx->FillRoundedRect(ctx.bounds, DpiScale(5), MkRgb(229, 245, 243), kColorTransparent);
++            PaintText(ctx, MkRgb(0, 91, 88));
++        } else {
++            VirtText::Paint(ctx);
++        }
++    }
++};
++
+ struct MeasurementToolbar : WindowBase, MeasurementState {
+     MainWindow* win = nullptr;
+     DropDown* mode = nullptr;
+@@ -65,6 +81,7 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
@@ -115,7 +143,31 @@ index a2a7c81..1cb94b1 100644
      void SetMode();
      void ChoosePreset();
      void Update();
-@@ -216,10 +219,18 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -144,6 +161,7 @@ void MeasurementToolbar::Update() {
+ void MeasurementToolbar::ChoosePreset() {
+     if (!SetScalePreset(this, CbGetCurrentSelection(preset), DefaultScale())) return;
+     unitEdit->SetText(unit);
++    if (!win || win->measurementDock != hwnd) CbSetCurrentSelection(preset, 0);
+     CbSetCurrentSelection(preset, 0);
+     SaveScale();
+     Update();
+@@ -182,6 +200,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+     }
+     scale = (float)ratio;
+     str::ReplaceWithCopy(&unit, units);
++    CbSetCurrentSelection(preset, 0);
+     SaveScale();
+     Update();
+     HwndSetFocus(win->hwndFrame);
+@@ -200,6 +219,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
+     scale = DefaultScale();
+     str::ReplaceWithCopy(&unit, StrL("pt"));
+     unitEdit->SetText(unit);
++    CbSetCurrentSelection(preset, 0);
+     SaveScale();
+     Update();
+ }
+@@ -216,10 +236,18 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -136,19 +188,29 @@ index a2a7c81..1cb94b1 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,6 +245,11 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,6 +262,21 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
++    VirtButton* finish = nullptr;
 +    if (dock) {
-+        auto* finish = NewThemedButton(hwnd, Tr("Finish measurement"), font, false);
-+        finish->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Finish>(this);
-+        box->AddChild(finish);
++        auto* heading = NewVirtText({.s = Tr("Measurement"), .font = font, .isRtl = IsUIRtl()});
++        heading->padding.top = DpiScale(3);
++        box->AddChild(heading);
++        result = new PdfkaReadout(Str{}, PdfkaReadoutFont());
++        result->padding = DpiScaledInsets(9);
++        result->isRtl = IsUIRtl();
++        result->ellipsis = true;
++        box->AddChild(result);
++
++        status = NewVirtText({.font = font, .isRtl = IsUIRtl(), .ellipsis = true});
++        status->padding.bottom = DpiScale(6);
++        box->AddChild(status);
 +    }
      auto* table = new Table();
      table->SetSize(4, 2);
      table->colGap = DpiScale(8);
-@@ -300,7 +316,8 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,7 +343,8 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -158,7 +220,30 @@ index a2a7c81..1cb94b1 100644
      buttons->AddChild(clear);
      buttons->AddChild(resetScale);
      box->AddChild(buttons);
-@@ -325,9 +342,14 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -308,11 +352,17 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+     exportCsv->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Export>(this);
+     box->AddChild(exportCsv);
+ 
+-    result = NewVirtText({.font = font, .isRtl = IsUIRtl()});
+-    status = NewVirtText({.font = font, .isRtl = IsUIRtl()});
+-    box->AddChild(result);
+-    box->AddChild(status);
+-    layout = new Padding(box, DpiScaledInsets(8));
++    if (dock) {
++        finish = NewThemedButton(hwnd, Tr("Finish measurement"), font, false);
++        finish->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Finish>(this);
++        box->AddChild(finish);
++    } else {
++        result = NewVirtText({.font = font, .isRtl = IsUIRtl()});
++        status = NewVirtText({.font = font, .isRtl = IsUIRtl()});
++        box->AddChild(result);
++        box->AddChild(status);
++    }
++    layout = new Padding(box, DpiScaledInsets(dock ? 13 : 8));
+     LayoutSetRtl(layout, IsUIRtl());
+ 
+     scale = DefaultScale();
+@@ -325,9 +375,27 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      }
      unitEdit->SetText(unit);
      SetMode();
@@ -170,12 +255,25 @@ index a2a7c81..1cb94b1 100644
 +    }
      UpdateTheme();
 -    SetIsVisible(true);
++    if (dock && GetPropW(win->hwndFrame, L"PDFka.Light")) {
++        for (auto* b : {apply, clear, resetScale, exportCsv, finish}) {
++            b->cornerRadius = DpiScale(4);
++            b->SetColor(kColBtnBg, MkRgb(246, 249, 251));
++            b->SetColor(kColBtnBgHover, MkRgb(221, 240, 239));
++            b->SetColor(kColBtnBorder, MkRgb(210, 222, 229));
++            b->SetColor(kColBtnText, MkRgb(28, 58, 74));
++        }
++        finish->SetColor(kColBtnBg, MkRgb(0, 109, 105));
++        finish->SetColor(kColBtnBgHover, MkRgb(0, 88, 85));
++        finish->SetColor(kColBtnBorder, kColorTransparent);
++        finish->SetColor(kColBtnText, kColWhite);
++    }
 +    if (!dock) SetIsVisible(true);
 +    if (win->hwndWorkspace) ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
      return true;
  }
  
-@@ -357,6 +379,10 @@ void CloseMeasurement(MainWindow* win) {
+@@ -357,6 +425,10 @@ void CloseMeasurement(MainWindow* win) {
      }
      auto* bar = win->measurementToolbar;
      win->measurementToolbar = nullptr;
@@ -187,7 +285,7 @@ index a2a7c81..1cb94b1 100644
      bar->SetIsVisible(false);
      bar->ScheduleDelete();
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..85ea4eb 100644
+index 5a7b9a4..f3415d8 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
 @@ -2885,6 +2885,7 @@ static void CreateFrameLayout(MainWindow* win) {
@@ -290,7 +388,115 @@ index 5a7b9a4..85ea4eb 100644
      SigBarSetVisible(win, showSigBar);
      if (showSigBar) {
          SigBarUpdate(win);
-@@ -14772,7 +14787,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -8109,6 +8124,7 @@ static void FrameUpdateUi(MainWindow* win) {
+     }
+     if (ui.toolbarDirty) {
+         ui.toolbarDirty = false;
++        if (win->hwndWorkspace) HwndInvalidate(win->hwndWorkspace);
+         if (win->hwndToolbar) {
+             RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
+         }
+@@ -14013,6 +14029,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+     gfx.FillPath(&br, &path);
+ }
+ 
++PlatformFont* PdfkaReadoutFont() {
++    return GetAppBiggerFont();
++}
++
++static Color PdfkaCaptionBg(MainWindow* win) {
++    return GetPropW(win->hwndFrame, L"PDFka.Light") ? MkRgb(25, 47, 61) : ThemeControlBackgroundColor();
++}
++
++static Color PdfkaCaptionText(MainWindow* win) {
++    return GetPropW(win->hwndFrame, L"PDFka.Light") ? MkRgb(240, 247, 250) : ThemeWindowTextColor();
++}
++
+ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+     int button = bi->id;
+     if (!bi->visible) {
+@@ -14036,7 +14064,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+     gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
+ 
+     if (isSysButton) {
+-        Color bgc = ThemeControlBackgroundColor();
++        Color bgc = PdfkaCaptionBg(win);
+         SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
+         gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
+ 
+@@ -14077,7 +14105,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+         } else if (isClose && (isHot || isPushed)) {
+             iconCol = kColWhite;
+         } else {
+-            iconCol = ThemeWindowTextColor();
++            iconCol = PdfkaCaptionText(win);
+         }
+ 
+         // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
+@@ -14096,7 +14124,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+         int iconPx = DpiScale(kCaptionGlyphDip);
+         DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
+     } else if (button == CB_MENU) {
+-        SolidBrush bgBrMenu(GdiRgbFromColor(ThemeControlBackgroundColor()));
++        SolidBrush bgBrMenu(GdiRgbFromColor(PdfkaCaptionBg(win)));
+         gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
+ 
+         if (win->isMenuOpen) {
+@@ -14110,14 +14138,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+         }
+ 
+         if (buttonRGB != 1) {
+-            if (GetLightness(ThemeWindowTextColor()) > GetLightness(ThemeControlBackgroundColor())) {
++            if (GetLightness(PdfkaCaptionText(win)) > GetLightness(PdfkaCaptionBg(win))) {
+                 buttonRGB ^= 0xff;
+             }
+-            u8 buttonAlpha = u8((255 - abs((int)GetLightness(ThemeControlBackgroundColor()) - buttonRGB)) / 2);
++            u8 buttonAlpha = u8((255 - abs((int)GetLightness(PdfkaCaptionBg(win)) - buttonRGB)) / 2);
+             SolidBrush br(Gdiplus::Color(buttonAlpha, buttonRGB, buttonRGB, buttonRGB));
+             gfx.FillRectangle(&br, rc.x, rc.y, rc.dx, rc.dy);
+         }
+-        Color c = ThemeWindowTextColor();
++        Color c = PdfkaCaptionText(win);
+         u8 r, g, b;
+         UnpackColor(c, r, g, b);
+         float width = floorf((float)rc.dy / 8.0f);
+@@ -14127,7 +14155,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+             gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
+         }
+     } else if (button == CB_SYSTEM_MENU) {
+-        SolidBrush bgBrSys(GdiRgbFromColor(ThemeControlBackgroundColor()));
++        SolidBrush bgBrSys(GdiRgbFromColor(PdfkaCaptionBg(win)));
+         gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
+         int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
+         int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
+@@ -14287,7 +14315,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                 SetLayout(memDC, 0);
+             }
+             {
+-                HBRUSH brCap = CreateSolidBrush(ThemeControlBackgroundColor());
++                HBRUSH brCap = CreateSolidBrush(PdfkaCaptionBg(win));
+                 RECT rcFill = ToRECT(captionArea);
+                 HdcFillRect(memDC, ToRect(rcFill), brCap);
+                 DeleteObject(brCap);
+@@ -14304,7 +14332,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+                 title.dx -= 2 * pad;
+                 if (!title.IsEmpty()) {
+                     SetBkMode(memDC, TRANSPARENT);
+-                    SetTextColor(memDC, ThemeWindowTextColor());
++                    SetTextColor(memDC, PdfkaCaptionText(win));
+                     uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+                     if (isRtl) {
+                         flags |= DT_RIGHT | DT_RTLREADING;
+@@ -14730,7 +14758,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+         Rect rc = HwndClientRect(hwnd);
+         DoubleBuffer buffer(hwnd, rc);
+         HDC memDC = buffer.GetDC();
+-        HBRUSH bg = CreateSolidBrush(ThemeControlBackgroundColor());
++        HBRUSH bg = CreateSolidBrush(PdfkaCaptionBg(win));
+         HdcFillRect(memDC, rc, bg);
+         DeleteObject(bg);
+         for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
+@@ -14772,7 +14800,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  
@@ -300,7 +506,7 @@ index 5a7b9a4..85ea4eb 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..83c6e94 100644
+index 567a088..77da963 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,7 @@
@@ -377,7 +583,7 @@ index 567a088..83c6e94 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2748,199 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2748,270 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -386,28 +592,56 @@ index 567a088..83c6e94 100644
 +    return str::Eq(trans::GetCurrentLangCode(), StrL("ru")) ? Str(ru) : Tr(label);
 +}
 +
++// Opt in only with the stock light palette. Respect custom and accessible colors.
++static bool PdfkaLight() {
++    return IsCurrentThemeDefault() && !ThemeColorizeControls() && !ThemeUsesHighContrastColors() &&
++           IsLightColor(TbBgColor());
++}
++
++static const Color kPdfkaInk = MkRgb(29, 54, 69);
++static const Color kPdfkaTeal = MkRgb(0, 109, 105);
++static const Color kPdfkaLine = MkRgb(216, 226, 232);
++
 +// Keep the native button keyboard, focus, hover and tooltip handling.
 +struct WorkspaceButton final : VirtButton {
 +    using VirtButton::VirtButton;
 +    Pixmap* glyph = nullptr;
 +    Pixmap* muted = nullptr;
 +    bool compact = false;
-+    bool active = false;
++    MainWindow* ownerWin = nullptr;
++    Pixmap* selectedGlyph = nullptr;
++    bool light = false;
++    bool SelectedTool() const {
++        int cmd = kWorkspaceActions[WorkspaceActionIndex(id)].command;
++        return (cmd == CmdMeasure && ownerWin->measurementToolbar) ||
++               (cmd == CmdToggleEditPDF && ownerWin->pdfAnnotationsToolbarEnabled);
++    }
 +    Size GetIdealSize() override {
 +        if (compact) return {DpiScale(32), DpiScale(32)};
 +        Size sz = VirtButton::GetIdealSize();
 +        return {std::max(sz.dx, DpiScale(48)), sz.dy};
 +    }
 +    void Paint(VirtPaintCtx& ctx) override {
++        bool selected = SelectedTool();
 +        VirtPaintCtx paint = ctx;
 +        if (compact) paint.content.dy = textPadding.top + textPadding.bottom;
-+        VirtButton::Paint(paint);
-+        auto* px = IsEnabled() ? glyph : muted;
++        if (light && selected && IsEnabled()) {
++            ctx.gfx->FillRoundedRect(ctx.bounds, cornerRadius, kPdfkaTeal, kColorTransparent);
++            if (!compact) {
++                paint.content.SubTB(textPadding.top, textPadding.bottom);
++                paint.content.SubLR(textPadding.left, textPadding.right);
++                PaintText(paint, kColWhite);
++            }
++            if (HasFlag(vwfFocused)) ctx.gfx->DrawRect(ctx.bounds, kPdfkaInk, DpiScale(1));
++        } else {
++            VirtButton::Paint(paint);
++        }
++        auto* px = !IsEnabled() ? muted : (light && selected ? selectedGlyph : glyph);
 +        if (!px) return;
 +        Rect r = ctx.bounds;
 +        int y = compact ? (r.dy - px->height) / 2 : DpiScale(5);
 +        ctx.gfx->DrawPixmap(px, {r.x + (r.dx - px->width) / 2, r.y + y, px->width, px->height});
-+        if (active) ctx.gfx->FillRect({r.x, r.Bottom() - DpiScale(3), r.dx, DpiScale(3)}, MkRgb(0, 144, 134));
++        if (!light && selected) ctx.gfx->FillRect({r.x, r.Bottom() - DpiScale(3), r.dx, DpiScale(3)}, TbTextColor());
 +    }
 +};
 +
@@ -440,6 +674,9 @@ index 567a088..83c6e94 100644
 +        return;
 +    }
 +    if (tb->workspaceHost) {
++        // The native tab strip lives in a separate window and also paints the plus button.
++        if (PdfkaLight()) SetPropW(win->hwndFrame, L"PDFka.Light", win->hwndWorkspace);
++        else RemovePropW(win->hwndFrame, L"PDFka.Light");
 +        tb->workspaceHost->bgColor = TbBgColor();
 +        tb->workspaceHost->Invalidate(true);
 +    }
@@ -447,8 +684,14 @@ index 567a088..83c6e94 100644
 +        ApplyToolbarItemColors(w);
 +        auto* b = static_cast<WorkspaceButton*>(w);
 +        Str icon(WorkspaceIcon(kWorkspaceActions[WorkspaceActionIndex(w->id)].command));
-+        int size = DpiScale(18);
-+        b->glyph = GetCachedPixmapForSvg(icon, size, size, TbTextColor(), TbBgColor());
++        b->light = PdfkaLight();
++        if (b->light) {
++            b->SetColor(kColBtnText, kPdfkaInk);
++            b->SetColor(kColBtnBgHover, MkRgb(224, 242, 241));
++        }
++        int size = DpiScale(20);
++        b->selectedGlyph = b->light ? GetCachedPixmapForSvg(icon, size, size, kColWhite, kPdfkaTeal) : nullptr;
++        b->glyph = GetCachedPixmapForSvg(icon, size, size, b->light ? kPdfkaInk : TbTextColor(), TbBgColor());
 +        b->muted = GetCachedPixmapForSvg(icon, size, size, TbDisabledColor(), TbBgColor());
 +    }
 +}
@@ -477,13 +720,6 @@ index 567a088..83c6e94 100644
 +        int cmd = kWorkspaceActions[WorkspaceActionIndex(w->id)].command;
 +        bool enabled = !cmd || WorkspaceActionEnabled(win, ctx, cmd);
 +        if (w->IsEnabled() != enabled) w->SetIsEnabled(enabled);
-+        auto* b = static_cast<WorkspaceButton*>(w);
-+        bool active = (cmd == CmdMeasure && win->measurementToolbar) ||
-+                      (cmd == CmdToggleEditPDF && win->pdfAnnotationsToolbarEnabled);
-+        if (b->active != active) {
-+            b->active = active;
-+            tb->workspaceHost->Invalidate(true);
-+        }
 +    }
 +    return layoutChanged;
 +}
@@ -544,6 +780,44 @@ index 567a088..83c6e94 100644
 +
 +static bool WorkspacePrototypeEnabled();
 +
++struct WorkspaceGroup {
++    int first;
++    const char* label;
++    const char* ru;
++};
++
++static constexpr WorkspaceGroup kPdfkaGroups[] = {
++    {0, "Document", "Документ"}, {3, "Navigation", "Навигация"},
++    {7, "Measure and mark up", "Измерения и разметка"}, {10, "Drawing", "Чертёж"},
++};
++
++static void PaintWorkspaceGroups(MainWindow* win, VirtHostPaintEvent* ev) {
++    ToolbarVirt* tb = win->toolbarVirt;
++    if (!tb || len(tb->workspaceItems) != kWorkspaceActionCount) return;
++    Rect bar = ev->clientRect;
++    Color line = PdfkaLight() ? kPdfkaLine : TbDisabledColor();
++    ev->gfx->FillRect({bar.x, bar.Bottom() - 1, bar.dx, 1}, line);
++    if (static_cast<WorkspaceButton*>(tb->workspaceItems[0])->compact) return;
++    Color fg = PdfkaLight() ? MkRgb(83, 105, 120) : TbTextColor();
++    for (int i = 0; i < dimofi(kPdfkaGroups); i++) {
++        const auto& group = kPdfkaGroups[i];
++        int end = i + 1 < dimofi(kPdfkaGroups) ? kPdfkaGroups[i + 1].first : kWorkspaceActionCount;
++        Rect first = tb->workspaceItems[group.first]->BoundsInWindow();
++        Rect last = tb->workspaceItems[end - 1]->BoundsInWindow();
++        if (first.y != last.y || first.IsEmpty() || last.IsEmpty()) continue;
++        int left = std::min(first.x, last.x);
++        int right = std::max(first.Right(), last.Right());
++        Rect label{left, first.Bottom(), right - left, bar.Bottom() - first.Bottom() - DpiScale(2)};
++        if (label.IsEmpty()) continue;
++        ev->gfx->DrawText(WorkspaceLabel(group.label, group.ru), label, gfxTextCenter | gfxTextVCenter | gfxTextEllipsis,
++                          tb->platformFont, fg);
++        if (i > 0) {
++            int x = IsUIRtl() ? right + DpiScale(6) : left - DpiScale(6);
++            ev->gfx->FillRect({x, first.y + DpiScale(4), 1, first.dy}, line);
++        }
++    }
++}
++
 +static ILayout* BuildWorkspaceRow(MainWindow* win, int padX) {
 +    ToolbarVirt* tb = win->toolbarVirt;
 +    auto* row = new Wrap();
@@ -552,14 +826,17 @@ index 567a088..83c6e94 100644
 +    row->colGap = DpiScale(1);
 +    row->rowGap = DpiScale(2);
 +    for (int i = 0; i < kWorkspaceActionCount; i++) {
-+        if (i == 3 || i == 7 || i == 10) row->AddChild(MakeToolbarSeparator(DpiScale(28)));
++        for (const auto& group : kPdfkaGroups) {
++            if (i && i == group.first) row->AddChild(MakeToolbarSeparator(DpiScale(28)));
++        }
 +        const auto& item = kWorkspaceActions[i];
 +        Str label = WorkspaceLabel(item.label, item.labelRu);
 +        auto* b = new WorkspaceButton(label, tb->platformFont);
++        b->ownerWin = win;
 +        b->id = kWorkspaceActionId + i;
 +        b->isRtl = row->rtl;
 +        b->cornerRadius = DpiScale(4);
-+        b->textPadding = {DpiScale(26), DpiScale(7), DpiScale(5), DpiScale(7)};
++        b->textPadding = {DpiScale(28), DpiScale(7), DpiScale(5), DpiScale(7)};
 +        if (item.command) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
 +        else b->SetTooltip(label);
 +        b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
@@ -577,7 +854,7 @@ index 567a088..83c6e94 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +2953,8 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3024,8 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -586,7 +863,7 @@ index 567a088..83c6e94 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +2964,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3035,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -595,7 +872,7 @@ index 567a088..83c6e94 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2901,6 +3115,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3186,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -605,7 +882,21 @@ index 567a088..83c6e94 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2937,7 +3154,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2914,7 +3202,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+ // the default theme separates the toolbar from the canvas with a hairline.
+ // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
+ // and reads as a dark strip against the page.
+-static void PaintToolbarEdge(MainWindow*, VirtHostPaintEvent* ev) {
++static void PaintToolbarEdge(MainWindow* win, VirtHostPaintEvent* ev) {
++    if (win->hwndWorkspace && HwndIsVisible(win->hwndWorkspace) && PdfkaLight()) {
++        Rect bar = ev->clientRect;
++        ev->gfx->FillRect({bar.x, bar.y, bar.dx, 1}, kPdfkaLine);
++        return;
++    }
+     if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
+         return;
+     }
+@@ -2937,7 +3230,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -614,7 +905,7 @@ index 567a088..83c6e94 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3190,16 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3266,17 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -626,21 +917,23 @@ index 567a088..83c6e94 100644
 +            win->hwndWorkspace = tb->workspaceHost->native;
 +            tb->workspaceHost->SetFont(tb->platformFont);
 +            tb->workspaceHost->onPaintBackground = MkFunc1(PaintToolbarBackground, win);
++            tb->workspaceHost->onPaint = MkFunc1(PaintWorkspaceGroups, win);
 +        }
 +    }
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3235,8 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3312,9 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
++    RemovePropW(win->hwndFrame, L"PDFka.Light");
 +    win->hwndWorkspace = nullptr;
 +    delete tb->workspaceHost;
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3262,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3340,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -654,7 +947,7 @@ index 567a088..83c6e94 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3307,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3385,27 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -669,6 +962,8 @@ index 567a088..83c6e94 100644
 +            namedWidth += std::max(b->VirtButton::GetIdealSize().dx, DpiScale(48));
 +        }
 +        bool compact = WorkspaceCompact(dx, namedWidth, win->workspaceCompact);
++        auto* pad = static_cast<Padding*>(tb->workspaceContainer);
++        pad->insets.bottom = compact ? DpiScale(4) : PlatformFontLineHeight(tb->platformFont) + DpiScale(6);
 +        for (auto* w : tb->workspaceItems) {
 +            static_cast<WorkspaceButton*>(w)->compact = compact;
 +        }
@@ -680,7 +975,7 @@ index 567a088..83c6e94 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3335,20 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3415,20 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -692,7 +987,7 @@ index 567a088..83c6e94 100644
 +        for (int i = 0; i < len(tb->items); i++) {
 +            auto* w = tb->items[i];
 +            if (auto* icon = AsVirtIconButton(w)) {
-+                icon->padding.left = icon->padding.right = DpiScale(narrow ? 1 : 4);
++                icon->padding.left = icon->padding.right = DpiScale(narrow ? 1 : (dx >= DpiScale(880) ? 8 : 4));
 +            } else if (GetToolbarButtonInfoByIdx(i).cmdId == 0) {
 +                static_cast<VirtCustom*>(w)->idealSize.dx = DpiScale(narrow ? 3 : 12);
 +            }
@@ -701,7 +996,7 @@ index 567a088..83c6e94 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3252,3 +3521,11 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3601,11 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -806,20 +1101,79 @@ index 0000000..6b3636c
 +    return width >= panelWidth + minCanvas && height >= minHeight;
 +}
 diff --git a/src/gui/win/TabsCtrl.cpp b/src/gui/win/TabsCtrl.cpp
-index 3cc086b..1a0f359 100644
+index 3cc086b..d97e1d9 100644
 --- a/src/gui/win/TabsCtrl.cpp
 +++ b/src/gui/win/TabsCtrl.cpp
-@@ -238,6 +238,13 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
+@@ -127,6 +127,12 @@ bool TabCtrl::IsUnderMouse() {
+     return tabsCtrl && tabsCtrl->GetTab(tabsCtrl->tabHighlighted) == ti;
+ }
+ 
++static bool PdfkaTabs(HWND hwnd) {
++    return hwnd && GetPropW(GetAncestor(hwnd, GA_ROOT), L"PDFka.Light");
++}
++
++static const Color kPdfkaBar = MkRgb(25, 47, 61);
++
+ Color TabCtrl::BgColor() {
+     Color selected = GetColor(kColTabBg);
+     Color inactive = GetColor(kColTabInactiveBg);
+@@ -228,16 +234,32 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
+     Gfx* gfx = ctx.gfx;
+     HWND hwnd = GetHwnd();
+     Rect r = ctx.bounds;
++    bool styled = PdfkaTabs(hwnd) && IsSpecialColor(ti->tabColor);
+     Color tabBgCol = BgColor();
++    if (styled) {
++        tabBgCol = IsSelected() ? kColWhite : (IsUnderMouse() ? MkRgb(50, 79, 94) : kPdfkaBar);
++    }
+     Color activeText = IsSelected() ? GetColor(kColTabActiveText) : kColorUnset;
+     Color textColor = TabTextColorForBackground(GetColor(kColTabText), tabBgCol, activeText);
++    if (styled) textColor = IsSelected() ? MkRgb(24, 53, 69) : MkRgb(215, 229, 237);
+     if (ti->isError) {
+         // a tab whose document failed to load shows its title in red, shaded
+         // to stay readable on light and dark tab backgrounds
+         textColor = IsLightColor(tabBgCol) ? MkRgb(0xC4, 0x1E, 0x1E) : MkRgb(0xFF, 0x6A, 0x6A);
      }
  
-     gfx->FillRect(r, tabBgCol);
-+    // Preserve the user/group colors and the drag geometry. Mark the active
-+    // document on the opposite edge to the native group stripe.
-+    if (IsSelected() && FindWindowExW(GetAncestor(hwnd, GA_ROOT), nullptr, L"PDFKA_WORKSPACE", nullptr)) {
-+        int stripe = DpiScale(2);
-+        Color accent = IsLightColor(tabBgCol) ? MkRgb(32, 94, 179) : MkRgb(117, 174, 255);
-+        gfx->FillRect({r.x, r.y, r.dx, stripe}, accent);
+-    gfx->FillRect(r, tabBgCol);
++    if (styled && IsSelected() && !tabsCtrl->rowDy && r.dy > DpiScale(14)) {
++        gfx->FillRect(r, kPdfkaBar);
++        Rect face = r;
++        face.y += DpiScale(2);
++        face.dy -= DpiScale(2);
++        gfx->FillRoundedRect(face, DpiScale(5), tabBgCol, kColorTransparent);
++        gfx->FillRect({face.x, face.Bottom() - DpiScale(6), face.dx, DpiScale(6)}, tabBgCol);
++        gfx->FillRect({face.x + DpiScale(6), face.y, std::max(0, face.dx - DpiScale(12)), DpiScale(2)},
++                      MkRgb(0, 150, 139));
++    } else {
++        gfx->FillRect(r, tabBgCol);
 +    }
  
      bool isRtl = IsTabsRtl(hwnd);
      PlatformFont* font = tabsCtrl->GetFont();
+@@ -392,12 +414,13 @@ Size TabsPlusBtn::GetIdealSize() {
+ void TabsPlusBtn::Paint(VirtPaintCtx& ctx) {
+     Gfx* gfx = ctx.gfx;
+     Rect r = ctx.bounds;
+-    Color bgCol = GetColor(kColTabBarBg);
++    bool styled = PdfkaTabs(GetHwnd());
++    Color bgCol = styled ? kPdfkaBar : GetColor(kColTabBarBg);
+     if (HasFlag(vwfHovered)) {
+-        bgCol = AccentColor(GetColor(kColTabInactiveBg), 10);
++        bgCol = styled ? MkRgb(50, 79, 94) : AccentColor(GetColor(kColTabInactiveBg), 10);
+         gfx->FillRect(r, bgCol);
+     }
+-    Color col = TabTextColorForBackground(GetColor(kColTabText), bgCol);
++    Color col = styled ? kColWhite : TabTextColorForBackground(GetColor(kColTabText), bgCol);
+     int cx = r.x + (r.dx / 2);
+     int cy = r.y + (r.dy / 2);
+     int arm = r.dy / 5;
+@@ -1425,7 +1448,7 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+             if (clientRc.IsEmpty()) {
+                 return 0;
+             }
+-            Color bgCol = GetColor(kColTabBarBg);
++            Color bgCol = PdfkaTabs(hwnd) ? kPdfkaBar : GetColor(kColTabBarBg);
+             if (vroot) {
+                 PaintVirtTree(vroot, hdc, clientRc, bgCol);
+                 if (rowDy) {

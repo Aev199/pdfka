@@ -128,3 +128,7 @@ ru:Глубина должна быть больше нуля.
 ru:Введите глубину и укажите вершины.
 :Click each item to count it. Ctrl+click removes it.
 ru:Щелчок — добавить, Ctrl+щелчок — удалить.
+:Measurement
+ru:Измерение
+:Current scale
+ru:Текущий масштаб
