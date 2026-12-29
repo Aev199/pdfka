@@ -1,8 +1,8 @@
 diff --git a/src/Canvas.cpp b/src/Canvas.cpp
-index e37f11b..325aa24 100644
+index e37f11b..4961fb5 100644
 --- a/src/Canvas.cpp
 +++ b/src/Canvas.cpp
-@@ -4148,7 +4148,10 @@ static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM l
+@@ -4148,9 +4148,15 @@ static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM l
      bool isCtrl = (LOWORD(wp) & MK_CONTROL) || IsCtrlPressed();
      bool isAlt = (LOWORD(wp) & MK_ALT) || IsAltPressed();
      bool isRightButton = (LOWORD(wp) & MK_RBUTTON) || IsRightButtonPressed();
@@ -12,9 +12,15 @@ index e37f11b..325aa24 100644
 +                       HwndIsVisible(win->hwndWorkspace) && WindowFromPoint({GET_X_LPARAM(lp), GET_Y_LPARAM(lp)}) == win->hwndCanvas;
 +    bool isZooming = isCtrl || isRightButton || drawingZoom;
      if (isZooming) {
-         ZoomByMouseWheel(win, GET_WHEEL_DELTA_WPARAM(wp), HwndGetCursorPos(win->hwndCanvas));
+-        ZoomByMouseWheel(win, GET_WHEEL_DELTA_WPARAM(wp), HwndGetCursorPos(win->hwndCanvas));
++        // Use the position of the wheel event even if the pointer moved while rendering.
++        Point origin = drawingZoom ? HwndScreenToClient(win->hwndCanvas, {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)})
++                                   : HwndGetCursorPos(win->hwndCanvas);
++        ZoomByMouseWheel(win, GET_WHEEL_DELTA_WPARAM(wp), origin);
          return 0;
-@@ -5151,6 +5154,17 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+     }
+     wp = MaybeInvertWheel(wp);
+@@ -5151,6 +5157,17 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MOUSEMOVE:
@@ -32,7 +38,7 @@ index e37f11b..325aa24 100644
              OnMouseMove(win, x, y, wp);
              return 0;
  
-@@ -5176,6 +5190,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5176,6 +5193,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_CAPTURECHANGED:
@@ -40,7 +46,7 @@ index e37f11b..325aa24 100644
              ReadingBarCancelDrag(win);
              LaserTrailOnCaptureChanged(win, (HWND)lp);
              ContentEditOnCaptureChanged(win);
-@@ -5186,7 +5201,22 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5186,7 +5204,22 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              OnMouseLeftButtonDblClk(win, x, y, wp);
              return 0;
  
@@ -63,7 +69,7 @@ index e37f11b..325aa24 100644
              // drive auto-scroll from a high-frequency timer (with fractional-pixel
              // accumulation in the handler) so it's smooth, not choppy (issue #2693)
              // TODO: Create window that shows location of initial click for reference
-@@ -5199,6 +5229,11 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5199,6 +5232,11 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MBUTTONUP:
@@ -95,7 +101,7 @@ index 7dbfd82..ec829c3 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..1b04d83 100644
+index a2a7c81..ec0cf87 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -135,31 +141,54 @@ index a2a7c81..1b04d83 100644
  struct MeasurementToolbar : WindowBase, MeasurementState {
      MainWindow* win = nullptr;
      DropDown* mode = nullptr;
-@@ -65,6 +81,7 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+@@ -65,8 +81,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
 +    void Finish(VirtMouseEvent*) { CloseMeasurement(win); }
      void SetMode();
      void ChoosePreset();
++    void SyncScaleLabel();
      void Update();
-@@ -144,6 +161,7 @@ void MeasurementToolbar::Update() {
+     void Calibrate(VirtMouseEvent* = nullptr);
+     void Clear(VirtMouseEvent* = nullptr);
+@@ -141,10 +159,26 @@ void MeasurementToolbar::Update() {
+     }
+ }
+ 
++// File history stores the ratio as a float, without a preset index. Match
++// at the same precision and never overwrite the calibrated value to format it.
++void MeasurementToolbar::SyncScaleLabel() {
++    int match = 0;
++    MeasurementState candidate;
++    double baseScale = DefaultScale();
++    for (int i = 1; SetScalePreset(&candidate, i, baseScale); ++i) {
++        if (str::Eq(candidate.unit, unit) && (float)candidate.scale == (float)scale) {
++            match = i;
++            break;
++        }
++    }
++    str::Free(candidate.unit);
++    CbSetCurrentSelection(preset, match);
++}
++
  void MeasurementToolbar::ChoosePreset() {
      if (!SetScalePreset(this, CbGetCurrentSelection(preset), DefaultScale())) return;
      unitEdit->SetText(unit);
+-    CbSetCurrentSelection(preset, 0);
 +    if (!win || win->measurementDock != hwnd) CbSetCurrentSelection(preset, 0);
-     CbSetCurrentSelection(preset, 0);
      SaveScale();
      Update();
-@@ -182,6 +200,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+ }
+@@ -182,6 +216,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
      }
      scale = (float)ratio;
      str::ReplaceWithCopy(&unit, units);
-+    CbSetCurrentSelection(preset, 0);
++    if (win->measurementDock == hwnd) SyncScaleLabel();
      SaveScale();
      Update();
      HwndSetFocus(win->hwndFrame);
-@@ -200,6 +219,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
+@@ -200,6 +235,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
      scale = DefaultScale();
      str::ReplaceWithCopy(&unit, StrL("pt"));
      unitEdit->SetText(unit);
@@ -167,7 +196,7 @@ index a2a7c81..1b04d83 100644
      SaveScale();
      Update();
  }
-@@ -216,10 +236,18 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -216,10 +252,18 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -188,7 +217,7 @@ index a2a7c81..1b04d83 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,6 +262,21 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,6 +278,21 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -210,7 +239,7 @@ index a2a7c81..1b04d83 100644
      auto* table = new Table();
      table->SetSize(4, 2);
      table->colGap = DpiScale(8);
-@@ -300,7 +343,8 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,7 +359,8 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -220,7 +249,7 @@ index a2a7c81..1b04d83 100644
      buttons->AddChild(clear);
      buttons->AddChild(resetScale);
      box->AddChild(buttons);
-@@ -308,11 +352,17 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -308,11 +368,17 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      exportCsv->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Export>(this);
      box->AddChild(exportCsv);
  
@@ -243,7 +272,11 @@ index a2a7c81..1b04d83 100644
      LayoutSetRtl(layout, IsUIRtl());
  
      scale = DefaultScale();
-@@ -325,9 +375,27 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -322,12 +388,31 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+     if (fs && isfinite(fs->measurementScale) && fs->measurementScale > 0 && len(fs->measurementUnit) > 0) {
+         scale = fs->measurementScale;
+         str::ReplaceWithCopy(&unit, fs->measurementUnit);
++        if (dock) SyncScaleLabel();
      }
      unitEdit->SetText(unit);
      SetMode();
@@ -273,7 +306,7 @@ index a2a7c81..1b04d83 100644
      return true;
  }
  
-@@ -357,6 +425,10 @@ void CloseMeasurement(MainWindow* win) {
+@@ -357,6 +442,10 @@ void CloseMeasurement(MainWindow* win) {
      }
      auto* bar = win->measurementToolbar;
      win->measurementToolbar = nullptr;

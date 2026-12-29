@@ -10,11 +10,12 @@ public class Win {
   [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW",ExactSpelling=true)]
   static extern IntPtr SendText(IntPtr h,int msg,IntPtr w,string text);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
-  public static bool SelectScale(IntPtr dock) {
+  public static bool CheckScale(IntPtr dock, bool select) {
     IntPtr combo = IntPtr.Zero;
     while ((combo=FindWindowEx(dock,combo,"ComboBox",IntPtr.Zero)) != IntPtr.Zero) {
       var idx=SendText(combo,0x158,new IntPtr(-1),"1:500"); // CB_FINDSTRINGEXACT
       if (idx.ToInt64()<0) continue;
+      if (!select) return SendMessage(combo,0x147,IntPtr.Zero,IntPtr.Zero)==idx; // CB_GETCURSEL
       if (SendMessage(combo,0x14E,idx,IntPtr.Zero)!=idx) return false;
       SendMessage(dock,0x111,new IntPtr((GetDlgCtrlID(combo)&65535) | (1<<16)),combo);
       return true;
@@ -94,7 +95,7 @@ foreach ($mode in 1,0) {
                 [Win]::GetWindowRect($canvas,$sheet)
                 if ($sheet[2] -gt $panel[0]) { throw 'The measurement dock overlaps the canvas' }
                 if ($pass -eq 1) {
-                    if (![Win]::SelectScale($dock)) { Write-Warning '1:500 preset unavailable, measuring in PDF points' }
+                    if (![Win]::CheckScale($dock,$true)) { throw 'Cannot select scale 1:500' }
                     $width = $sheet[2] - $sheet[0]
                     $height = $sheet[3] - $sheet[1]
                     foreach ($fraction in 0.34,0.62) {
@@ -104,6 +105,29 @@ foreach ($mode in 1,0) {
                     }
                     Start-Sleep -Milliseconds 500
                     Save-PdfkaWindow $h 'dimension' 2
+                }
+                if (![Win]::CheckScale($dock,$false)) { throw "Lost scale 1:500 on pass $pass" }
+                if ($pass -eq 2) {
+                    # Navigate the drawing with a measurement present.
+                    $cx = [int](($sheet[2] - $sheet[0]) / 2)
+                    $cy = [int](($sheet[3] - $sheet[1]) / 2)
+                    $screenPoint = (($sheet[1] + $cy) -shl 16) + $sheet[0] + $cx
+                    foreach ($step in 1..5) {
+                        [Win]::SendMessage($canvas,522,(120 -shl 16),$screenPoint)
+                        Start-Sleep -Milliseconds 100
+                    }
+                    Start-Sleep -Milliseconds 450
+                    Save-PdfkaWindow $h 'zoom' 2
+                    $anchor = ($cy -shl 16) + $cx
+                    [Win]::SendMessage($canvas,519,16,$anchor)
+                    [Win]::SendMessage($canvas,512,16,($anchor - 90))
+                    [Win]::SendMessage($canvas,520,0,($anchor - 90))
+                    Start-Sleep -Milliseconds 500
+                    Save-PdfkaWindow $h 'pan' 2
+                    [Win]::SendMessage($canvas,521,16,$anchor)
+                    [Win]::SendMessage($canvas,520,0,$anchor)
+                    Start-Sleep -Milliseconds 600
+                    Save-PdfkaWindow $h 'fit' 2
                 }
                 [Win]::SendMessage($h,273,560,0)
                 Start-Sleep -Milliseconds 750
