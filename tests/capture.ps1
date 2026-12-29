@@ -62,19 +62,22 @@ foreach ($mode in 1,0) {
             Save-PdfkaWindow $h "maximized" 2
             [Win]::GetWindowRect($bar,$r)
             $r | Out-File "shots/max-bounds.txt"
-            $y = $r[3]-$r[1]-17
-            foreach ($x in 118,186,252,42) {
-                $pt = ($y*65536)+$x
-                [Win]::SendMessage($bar,512,0,$pt)
-                [Win]::SendMessage($bar,513,1,$pt)
-                [Win]::SendMessage($bar,514,0,$pt)
-                [Win]::SendMessage($bar,512,0,65537)
+            # CmdMeasure from the pinned Commands.h. Reopen at the same size to catch stale slot bounds.
+            foreach ($pass in 1,2) {
+                [Win]::SendMessage($h,273,560,0)
+                Start-Sleep -Milliseconds 900
+                Save-PdfkaWindow $h "measurement-$pass" 2
+                $dock = [Win]::FindWindowEx($h,0,$null,'Измерить')
+                if ($dock -eq [IntPtr]::Zero) { throw 'Missing measurement dock on maximized PDF' }
+                $panel = [int[]]::new(4)
+                [Win]::GetWindowRect($dock,$panel)
+                if ($panel[2] -le $panel[0] -or $panel[3] -le $panel[1] -or $panel[1] -lt $r[3]) {
+                    throw "Unexpected measurement panel bounds: $panel"
+                }
+                [Win]::SendMessage($h,273,560,0)
                 Start-Sleep -Milliseconds 750
-                Save-PdfkaWindow $bar "tools-$x" 2
-                Save-PdfkaWindow $h "window-$x" 2
+                if ([Win]::FindWindowEx($h,0,$null,'Измерить') -ne [IntPtr]::Zero) { throw 'Measurement panel not closed' }
             }
-            $hashes = @(Get-ChildItem shots/tools-*.png | Get-FileHash | Select-Object -ExpandProperty Hash -Unique)
-            if ($hashes.Count -ne 4) { throw 'Expected four distinct toolbar captures' }
             [Win]::SendMessage($h,273,528,0)
             Start-Sleep -Seconds 1
             Save-PdfkaWindow $h 'navigation' 2

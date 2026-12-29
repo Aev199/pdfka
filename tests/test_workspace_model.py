@@ -26,43 +26,41 @@ test = r'''
 #include "WorkspaceToolbarModel.h"
 
 int main() {
-    static_assert(kWorkspaceModeCount == 4);
-    static_assert(kWorkspaceActionCount == 20);
-    static_assert(kWorkspaceModeId > CmdLast + 17);
+    static_assert(kWorkspaceActionCount == 14);
+    static_assert(kWorkspaceActionId > CmdLast + 17);
     static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
+    static_assert(!WorkspaceCompact(1100, 1100, false));
+    static_assert(WorkspaceCompact(1099, 1100, false));
+    static_assert(WorkspaceCompact(1920, 1100, true));
+    for (int scale : {1, 2, 3}) {
+        int w = 656 * scale, h = 440 * scale;
+        auto fits = [=](int x, int y) { return WorkspaceDockFits(x, y, 336*scale, 320*scale, h); };
+        assert(fits(w, h));
+        assert(!fits(w-1, h) && !fits(w, h-1));
+        assert(fits(w+1, h+1));
+    }
     std::set<int> commands;
-    for (int i = 0; i < kWorkspaceModeCount; i++) {
-        assert(WorkspaceIsModeId(kWorkspaceModeId + i));
-        assert(!WorkspaceIsModeId(kWorkspaceActionId + i));
-        assert(WorkspaceActionIndex(kWorkspaceModeId + i) == -1);
-        assert(kWorkspaceModes[i].label[0] && kWorkspaceModes[i].labelRu[0]);
-        int visible = 0;
-        for (int j = 0; j < kWorkspaceActionCount; j++) {
-            const auto& action = kWorkspaceActions[j];
-            assert(WorkspaceActionIndex(kWorkspaceActionId + j) == j);
-            assert(action.command > CmdFirst && action.command <= CmdLast);
-            assert(action.label[0] && action.labelRu[0]);
-            assert(WorkspaceActionVisible(j, i) == (action.mode == kWorkspaceModes[i].mode));
-            visible += WorkspaceActionVisible(j, i);
-            if (i == 0) {
-                assert(commands.insert(action.command).second);
-            }
-        }
-        assert(visible == 5);
+    auto check = [&](const WorkspaceActionInfo& a) {
+        assert(a.label[0] && a.labelRu[0]);
+        assert(a.command > CmdFirst && a.command <= CmdLast);
+        assert(commands.insert(a.command).second);
+    };
+    for (int i = 0; i < kWorkspaceMore; ++i) {
+        assert(WorkspaceActionIndex(kWorkspaceActionId + i) == i);
+        check(kWorkspaceActions[i]);
     }
-    assert(!WorkspaceIsModeId(kWorkspaceModeId - 1));
-    assert(!WorkspaceIsModeId(CmdFirstCustom));
+    assert(kWorkspaceActions[kWorkspaceMore].command == 0);
+    assert(WorkspaceActionIndex(kWorkspaceActionId - 1) == -1);
     assert(WorkspaceActionIndex(kWorkspaceActionId + kWorkspaceActionCount) == -1);
-    assert(!WorkspaceActionVisible(-1, 0));
-    assert(!WorkspaceActionVisible(kWorkspaceActionCount, 0));
-    assert(WorkspaceModeFromIndex(-1) == WorkspaceMode::View);
-    assert(WorkspaceModeFromIndex(kWorkspaceModeCount) == WorkspaceMode::View);
-    const int drawing[] = {CmdMeasure, CmdToggleLayers, CmdToggleLineWeights,
-                          CmdToggleEngineeringDrawingEnhance, CmdZoomToSelection};
-    for (int i = 0; i < 5; i++) {
-        assert(kWorkspaceActions[i + 5].command == drawing[i]);
-        assert(WorkspaceActionVisible(i + 5, 1));
+    for (int cmd : {CmdMeasure, CmdToggleLayers, CmdToggleLineWeights, CmdToggleEngineeringDrawingEnhance,
+                    CmdZoomToSelection, CmdToggleEditPDF, CmdFindAnnotation, CmdToggleThumbnails, CmdToggleBookmarks}) {
+        assert(commands.count(cmd));
     }
+    for (const auto& a : kWorkspaceExtra) check(a);
+    assert(commands.size() == 24);
+    for (int cmd : {CmdMergePDF, CmdInsertPdfPages, CmdPdfExtractPages, CmdPdfReplacePages, CmdRotatePdfPageRight,
+                    CmdCompareWithFile, CmdRevisionOverlay, CmdReviewAnnotations, CmdToggleSplitView,
+                    CmdFindInFiles, CmdProperties}) assert(commands.count(cmd));
 }
 '''
 with tempfile.TemporaryDirectory() as d:
@@ -73,4 +71,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 4 modes, 20 existing command IDs, visibility/ID boundaries, drawing mappings.")
+print("PASS: 13 direct actions, 11 secondary commands, compact layout, dock thresholds and ID boundaries.")

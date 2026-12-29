@@ -64,3 +64,67 @@ ru:Часто открываемые
 ru:Все инструменты
 :Toggle Sidebar
 ru:Боковая панель
+:Finish measurement
+ru:Завершить измерение
+:Tool:
+ru:Инструмент:
+:Known length:
+ru:Длина:
+:Units:
+ru:Единицы:
+:Scale:
+ru:Масштаб:
+:Depth:
+ru:Глубина:
+:Length
+ru:Расстояние
+:Rectangular area
+ru:Прямоугольник
+:Radius
+ru:Радиус
+:Guide line
+ru:Направляющая
+:Calibrate
+ru:Калибровка
+:Polygon area
+ru:Площадь контура
+:Perimeter
+ru:Периметр
+:Volume
+ru:Объём
+:Count
+ru:Количество
+:&Snap to lines in the drawing
+ru:&Привязка к линиям чертежа
+:Apply calibration
+ru:Применить калибровку
+:Clear
+ru:Очистить
+:Reset scale
+ru:Сбросить масштаб
+:Export CSV...
+ru:Экспорт в CSV…
+:Count: %d
+ru:Количество: %d
+:Units: %s
+ru:Единицы: %s
+:Click the start point. Ctrl+click deletes a measurement.
+ru:Укажите начало. Ctrl+щелчок — удалить.
+:Click the end point on the same page.
+ru:Укажите конец на том же листе.
+:Click corners, then the first point to close.
+ru:Замкните контур в первой точке.
+:Enter the known length and units, then apply.
+ru:Введите длину и единицы, нажмите «Применить».
+:Click the other end of the arc.
+ru:Укажите конец дуги.
+:Click a point on the arc.
+ru:Укажите точку на дуге.
+:Enter a positive length and a unit name.
+ru:Укажите длину больше нуля и единицы.
+:Enter a positive depth.
+ru:Глубина должна быть больше нуля.
+:Enter depth in current units, then click the corners.
+ru:Введите глубину и укажите вершины.
+:Click each item to count it. Ctrl+click removes it.
+ru:Щелчок — добавить, Ctrl+щелчок — удалить.
