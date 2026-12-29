@@ -22,6 +22,7 @@ public class Win {
     }
     return false;
   }
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
 '@
@@ -79,6 +80,10 @@ foreach ($mode in 1,0) {
             $r | Out-File "shots/max-bounds.txt"
             $canvas = [Win]::FindWindowEx($h,0,'SUMATRA_PDF_CANVAS',0)
             if ($canvas -eq [IntPtr]::Zero) { throw 'No PDF canvas' }
+            $rail = [Win]::FindWindowEx($h,0,'PDFKA_RAIL',0)
+            if (![Win]::IsWindowVisible($rail)) { throw 'Missing PDF navigation rail' }
+            $left = [int[]]::new(4)
+            [Win]::GetWindowRect($rail,$left)
             # CmdMeasure from the pinned Commands.h. Reopen at the same size to catch stale slot bounds.
             foreach ($pass in 1,2) {
                 [Win]::SendMessage($h,273,560,0)
@@ -93,6 +98,7 @@ foreach ($mode in 1,0) {
                 }
                 $sheet = [int[]]::new(4)
                 [Win]::GetWindowRect($canvas,$sheet)
+                if ($sheet[0] -lt $left[2]) { throw 'Rail obscures the document' }
                 if ($sheet[2] -gt $panel[0]) { throw 'The measurement dock overlaps the canvas' }
                 if ($pass -eq 1) {
                     if (![Win]::CheckScale($dock,$true)) { throw 'Cannot select scale 1:500' }
@@ -133,9 +139,15 @@ foreach ($mode in 1,0) {
                 Start-Sleep -Milliseconds 750
                 if ([Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0) -ne [IntPtr]::Zero) { throw 'Measurement panel not closed' }
             }
-            [Win]::SendMessage($h,273,528,0)
+            # Open thumbnails through the first rail button.
+            $railPoint = (22 -shl 16) + [int](($left[2] - $left[0]) / 2)
+            [Win]::SendMessage($rail,512,0,$railPoint)
+            [Win]::SendMessage($rail,513,1,$railPoint)
+            [Win]::SendMessage($rail,514,0,$railPoint)
             Start-Sleep -Seconds 1
             Save-PdfkaWindow $h 'navigation' 2
+            [Win]::GetWindowRect($canvas,$sheet)
+            if ($sheet[0] -le $left[2]) { throw 'Thumbnail command did not open the sidebar' }
         }
     } finally {
         if (!$p.HasExited) {

@@ -26,24 +26,40 @@ test = r'''
 #include "WorkspaceToolbarModel.h"
 
 int main() {
-    static_assert(kWorkspaceActionCount == 14);
+    static_assert(kWorkspaceActionCount == 16);
     static_assert(kWorkspaceActionId > CmdLast + 17);
     static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
     static_assert(!WorkspaceCompact(1100, 1100, false));
     static_assert(WorkspaceCompact(1099, 1100, false));
     static_assert(WorkspaceCompact(1920, 1100, true));
     for (int scale : {1, 2, 3}) {
-        int w = 656 * scale, h = 440 * scale;
-        auto fits = [=](int x, int y) { return WorkspaceDockFits(x, y, 336*scale, 320*scale, h); };
+        int w = 620 * scale, h = 440 * scale;
+        auto fits = [=](int x, int y) { return WorkspaceDockFits(x, y, 300*scale, 320*scale, h); };
         assert(fits(w, h));
         assert(!fits(w-1, h) && !fits(w, h-1));
         assert(fits(w+1, h+1));
     }
+    static_assert(kWorkspaceRailId + kWorkspaceRailCount <= CmdFirstCustom);
+    static_assert(!WorkspaceShowRail(729, 650, 730, 310));
+    static_assert(!WorkspaceShowRail(1024, 309, 730, 310));
+    static_assert(WorkspaceShowRail(730, 310, 730, 310));
+    for (int i = 0; i <= 120; ++i) {
+        assert(WorkspaceZoomPosition(WorkspaceZoomPercent(i)) == i);
+        if (i) assert(WorkspaceZoomPercent(i-1) < WorkspaceZoomPercent(i));
+    }
+    assert(WorkspaceZoomPercent(30) == 100 && WorkspaceZoomPercent(120) == 6400);
+    std::set<int> tools;
     std::set<int> commands;
     auto check = [&](const WorkspaceActionInfo& a) {
         assert(a.label[0] && a.labelRu[0]);
         assert(a.command > CmdFirst && a.command <= CmdLast);
-        assert(commands.insert(a.command).second);
+        if (a.command == CmdMeasure) {
+            assert(tools.insert(a.measureTool).second);
+            commands.insert(a.command);
+        } else {
+            assert(a.measureTool == -1);
+            assert(commands.insert(a.command).second);
+        }
     };
     for (int i = 0; i < kWorkspaceMore; ++i) {
         assert(WorkspaceActionIndex(kWorkspaceActionId + i) == i);
@@ -52,12 +68,16 @@ int main() {
     assert(kWorkspaceActions[kWorkspaceMore].command == 0);
     assert(WorkspaceActionIndex(kWorkspaceActionId - 1) == -1);
     assert(WorkspaceActionIndex(kWorkspaceActionId + kWorkspaceActionCount) == -1);
-    for (int cmd : {CmdMeasure, CmdToggleLayers, CmdToggleLineWeights, CmdToggleEngineeringDrawingEnhance,
-                    CmdZoomToSelection, CmdToggleEditPDF, CmdFindAnnotation, CmdToggleThumbnails, CmdToggleBookmarks}) {
+    assert(tools == std::set<int>({0,4,5,6}));
+    for (int cmd : {CmdMeasure, CmdToggleLineWeights, CmdToggleEngineeringDrawingEnhance, CmdToggleEditPDF,
+                    CmdCreateAnnotText, CmdCreateAnnotLine, CmdCreateAnnotSquare, CmdCreateAnnotFreeText,
+                    CmdAnnotationHighlightBrush}) {
         assert(commands.count(cmd));
     }
     for (const auto& a : kWorkspaceExtra) check(a);
-    assert(commands.size() == 24);
+    assert(commands.size() == 34);
+    int rail[] = {CmdToggleThumbnails, CmdToggleBookmarks, CmdToggleLayers, CmdFindAnnotation, CmdToggleSidebar};
+    for (int i = 0; i < kWorkspaceRailCount; ++i) assert(kWorkspaceExtra[i].command == rail[i]);
     for (int cmd : {CmdMergePDF, CmdInsertPdfPages, CmdPdfExtractPages, CmdPdfReplacePages, CmdRotatePdfPageRight,
                     CmdCompareWithFile, CmdRevisionOverlay, CmdReviewAnnotations, CmdToggleSplitView,
                     CmdFindInFiles, CmdProperties}) assert(commands.count(cmd));
@@ -71,4 +91,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 13 direct actions, 11 secondary commands, compact layout, dock thresholds and ID boundaries.")
+print("PASS: 34 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")

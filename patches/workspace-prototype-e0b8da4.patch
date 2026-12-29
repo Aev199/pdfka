@@ -82,10 +82,10 @@ index e37f11b..4961fb5 100644
              return 0;
  
 diff --git a/src/MainWindow.h b/src/MainWindow.h
-index 7dbfd82..ec829c3 100644
+index 7dbfd82..a48e7e4 100644
 --- a/src/MainWindow.h
 +++ b/src/MainWindow.h
-@@ -291,7 +291,14 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
+@@ -291,7 +291,16 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
      Func1List<MainWindow*> overlayScrollOnMoved;
  
      HWND hwndToolbar = nullptr;
@@ -97,11 +97,13 @@ index 7dbfd82..ec829c3 100644
 +    Point workspacePanOrigin{};
 +    HWND measurementDock = nullptr;
 +    HwndSlot* measurementSlot = nullptr;
++    HWND hwndPdfkaRail = nullptr;
++    HwndSlot* pdfkaRailSlot = nullptr;
      HWND hwndMenuReBar = nullptr;
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..ec0cf87 100644
+index a2a7c81..33ca4af 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -122,7 +124,7 @@ index a2a7c81..ec0cf87 100644
  // The Measure window: pick a tool, then click points on the page. Points are
  // kept in page coordinates, so zooming, scrolling or rotating between clicks
  // doesn't move them, and finished measurements stay on the page, labeled,
-@@ -46,6 +50,18 @@
+@@ -46,11 +50,24 @@
  // Clicks snap to the ends and corners of the page's vector lines.
  // Ctrl + click deletes a measurement.
  
@@ -141,7 +143,13 @@ index a2a7c81..ec0cf87 100644
  struct MeasurementToolbar : WindowBase, MeasurementState {
      MainWindow* win = nullptr;
      DropDown* mode = nullptr;
-@@ -65,8 +81,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+     DropDown* preset = nullptr;
+     VirtText* lengthLabel = nullptr;
++    bool isPdfkaDock = false;
+     VirtButton* exportCsv = nullptr;
+     void Export(VirtMouseEvent*) { SaveDataToFile(hwnd, StrL("measurements.csv"), MeasurementsCsvTemp(this)); }
+     Edit* knownLength = nullptr;
+@@ -65,8 +82,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
@@ -152,7 +160,7 @@ index a2a7c81..ec0cf87 100644
      void Update();
      void Calibrate(VirtMouseEvent* = nullptr);
      void Clear(VirtMouseEvent* = nullptr);
-@@ -141,10 +159,26 @@ void MeasurementToolbar::Update() {
+@@ -141,21 +160,45 @@ void MeasurementToolbar::Update() {
      }
  }
  
@@ -180,7 +188,26 @@ index a2a7c81..ec0cf87 100644
      SaveScale();
      Update();
  }
-@@ -182,6 +216,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+ 
+ void MeasurementToolbar::SetMode() {
+     tool = (MeasureTool)CbGetCurrentSelection(mode);
++    if (win && win->hwndWorkspace) HwndInvalidate(win->hwndWorkspace);
+     nPts = 0;
+     haveHover = false;
+     lengthLabel->SetText(tool == MeasureTool::Volume ? Tr("Depth:") : Tr("Known length:"));
+     knownLength->SetIsEnabled(tool == MeasureTool::Calibrate || tool == MeasureTool::Volume);
+     unitEdit->SetIsEnabled(tool == MeasureTool::Calibrate);
++    if (isPdfkaDock) {
++        bool needsLength = tool == MeasureTool::Volume || tool == MeasureTool::Calibrate;
++        lengthLabel->SetIsVisible(needsLength);
++        knownLength->SetIsVisible(needsLength);
++        apply->SetIsVisible(tool == MeasureTool::Calibrate);
++        if (win && win->measurementDock == hwnd && !HwndClientRect(hwnd).IsEmpty()) DoLayout();
++    }
+     Update();
+     if (win) {
+         HwndSetFocus(win->hwndFrame);
+@@ -182,6 +225,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
      }
      scale = (float)ratio;
      str::ReplaceWithCopy(&unit, units);
@@ -188,7 +215,7 @@ index a2a7c81..ec0cf87 100644
      SaveScale();
      Update();
      HwndSetFocus(win->hwndFrame);
-@@ -200,6 +235,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
+@@ -200,6 +244,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
      scale = DefaultScale();
      str::ReplaceWithCopy(&unit, StrL("pt"));
      unitEdit->SetText(unit);
@@ -196,7 +223,7 @@ index a2a7c81..ec0cf87 100644
      SaveScale();
      Update();
  }
-@@ -216,10 +252,18 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -216,10 +261,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -204,6 +231,7 @@ index a2a7c81..ec0cf87 100644
 +    Rect canvas = HwndClientRect(win->hwndCanvas);
 +    bool dock = win->hwndWorkspace && HwndIsVisible(win->hwndWorkspace) &&
 +                PdfkaMeasurementFits(canvas.dx, canvas.dy);
++    isPdfkaDock = dock;
 +    if (dock) {
 +        args.parent = win->hwndFrame;
 +        args.className = WStrL(L"PDFKA_MEASUREMENT");
@@ -217,7 +245,7 @@ index a2a7c81..ec0cf87 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,6 +278,21 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,6 +288,21 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -239,7 +267,7 @@ index a2a7c81..ec0cf87 100644
      auto* table = new Table();
      table->SetSize(4, 2);
      table->colGap = DpiScale(8);
-@@ -300,7 +359,8 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,7 +369,8 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -249,7 +277,7 @@ index a2a7c81..ec0cf87 100644
      buttons->AddChild(clear);
      buttons->AddChild(resetScale);
      box->AddChild(buttons);
-@@ -308,11 +368,17 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -308,11 +378,17 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      exportCsv->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Export>(this);
      box->AddChild(exportCsv);
  
@@ -268,11 +296,11 @@ index a2a7c81..ec0cf87 100644
 +        box->AddChild(result);
 +        box->AddChild(status);
 +    }
-+    layout = new Padding(box, DpiScaledInsets(dock ? 13 : 8));
++    layout = new Padding(box, DpiScaledInsets(dock ? 10 : 8));
      LayoutSetRtl(layout, IsUIRtl());
  
      scale = DefaultScale();
-@@ -322,12 +388,31 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -322,12 +398,31 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      if (fs && isfinite(fs->measurementScale) && fs->measurementScale > 0 && len(fs->measurementUnit) > 0) {
          scale = fs->measurementScale;
          str::ReplaceWithCopy(&unit, fs->measurementUnit);
@@ -306,7 +334,32 @@ index a2a7c81..ec0cf87 100644
      return true;
  }
  
-@@ -357,6 +442,10 @@ void CloseMeasurement(MainWindow* win) {
+@@ -351,12 +446,35 @@ void ToggleMeasurement(MainWindow* win) {
+     }
+ }
+ 
++static_assert((int)MeasureTool::Length == 0 && (int)MeasureTool::Calibrate == 4 &&
++              (int)MeasureTool::Polygon == 5 && (int)MeasureTool::Perimeter == 6);
++
++int PdfkaActiveMeasure(MainWindow* win) {
++    return win->measurementToolbar ? (int)win->measurementToolbar->tool : -1;
++}
++
++void PdfkaPickMeasure(MainWindow* win, int index) {
++    if (PdfkaActiveMeasure(win) == index) {
++        CloseMeasurement(win);
++        return;
++    }
++    if (!win->measurementToolbar) ToggleMeasurement(win);
++    auto* bar = win->measurementToolbar;
++    if (!bar) return;
++    CbSetCurrentSelection(bar->mode, index);
++    bar->SetMode();
++}
++
+ void CloseMeasurement(MainWindow* win) {
+     if (!win || !win->measurementToolbar) {
+         return;
      }
      auto* bar = win->measurementToolbar;
      win->measurementToolbar = nullptr;
@@ -318,18 +371,23 @@ index a2a7c81..ec0cf87 100644
      bar->SetIsVisible(false);
      bar->ScheduleDelete();
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..f3415d8 100644
+index 5a7b9a4..442277b 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
-@@ -2885,6 +2885,7 @@ static void CreateFrameLayout(MainWindow* win) {
+@@ -2885,6 +2885,8 @@ static void CreateFrameLayout(MainWindow* win) {
      win->sidebarBottomSlot = new HwndSlot();
      win->favoritesTabSlot = new HwndSlot();
      win->canvasSlot = new HwndSlot();
 +    win->measurementSlot = new HwndSlot();
++    win->pdfkaRailSlot = new HwndSlot();
      win->aiChatSlot = new HwndSlot();
      win->tabsSlot = new HwndSlot();
      win->tabsSlot->mapRtlX = true;
-@@ -2923,6 +2924,7 @@ static void CreateFrameLayout(MainWindow* win) {
+@@ -2920,9 +2922,11 @@ static void CreateFrameLayout(MainWindow* win) {
+ 
+     auto* row = new HBox();
+     row->alignCross = CrossAxisAlign::Stretch;
++    row->AddChild(win->pdfkaRailSlot);
      row->AddChild(sidebar);
      row->AddChild(win->sidebarSplitter);
      row->AddChild(content, 1);
@@ -337,7 +395,7 @@ index 5a7b9a4..f3415d8 100644
      row->AddChild(win->aiChatSplitter);
      row->AddChild(win->aiChatSlot);
      win->frameLayout = row;
-@@ -7696,7 +7698,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7696,7 +7700,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      bool showTabsBar = !vertical && !win->IsFullScreenOrPresentation() && !win->tabsInTitlebar && win->tabsVisible;
      bool showMenuRebar = showingMenuBar && (!win->tabsInTitlebar || win->IsFullScreen());
      bool showToolbar = win->isToolbarVisible;
@@ -348,7 +406,7 @@ index 5a7b9a4..f3415d8 100644
  
      int tabHeight = GetTabbarHeight(win->hwndFrame);
      if (win->tabsCtrl) {
-@@ -7738,11 +7742,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7738,11 +7744,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      win->tabColumnSlot->dx = columnDx;
      int bodyDx = rc.dx - (showColumn ? columnDx + kSplitterDx : 0);
      SetVis(win->menuSlot, showMenuRebar);
@@ -362,28 +420,44 @@ index 5a7b9a4..f3415d8 100644
      win->toolbarBottomSlot->dy = rebarDy;
      bool showSigBar = !favAsTab && SigBarWanted(win);
      HWND hwndSigBar = showSigBar ? SigBarEnsure(win) : nullptr;
-@@ -7782,7 +7786,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7760,6 +7766,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     SetVis(win->pageInfoBarSlot, infoBarRow);
+     win->pageInfoBarSlot->dy = infoBarDy;
+ 
++    int chromeDy = captionHeight + (showTabsBar ? tabHeight : 0) + menuBarDy + rebarDy + workspaceDy + sigBarDy + infoBarDy;
++    int contentDy = std::max(rc.dy - chromeDy, 0);
++
++    int railDx = splitTools && win->hwndPdfkaRail && !favAsTab ? PdfkaRailWidth(bodyDx, contentDy) : 0;
++    bodyDx -= railDx;
+     int sidebarDxApplied = 0;
+     if (sidebarVisible) {
+         if (sidebarDx > 0) {
+@@ -7782,9 +7793,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          if (!showColumn || win->sidebarDx <= sidebarDxApplied) win->sidebarDx = sidebarDxApplied;
      }
  
 -    int chromeDy = captionHeight + (showTabsBar ? tabHeight : 0) + menuBarDy + rebarDy + sigBarDy + infoBarDy;
-+    int chromeDy = captionHeight + (showTabsBar ? tabHeight : 0) + menuBarDy + rebarDy + workspaceDy + sigBarDy + infoBarDy;
-     int contentDy = std::max(rc.dy - chromeDy, 0);
- 
+-    int contentDy = std::max(rc.dy - chromeDy, 0);
+-
      // the bottom panel takes what the top and middle ones leave
-@@ -7828,6 +7832,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     int nPanels = middleVisible ? 3 : 2;
+     int tocDy = 0;
+@@ -7828,6 +7836,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->sidebarSplitter, laySidebar);
      SetVis(win->aiChatSplitter, aiChatVisible);
      SetVis(win->aiChatSlot, aiChatVisible);
 +    int freeDx = bodyDx - (laySidebar ? sidebarDxApplied + kSplitterDx : 0) - aiChatDx;
 +    bool showMeasure = win->measurementDock && splitTools && !favAsTab && PdfkaMeasurementFits(freeDx, contentDy);
++    SetVis(win->pdfkaRailSlot, railDx > 0);
++    win->pdfkaRailSlot->dx = railDx;
++    if (win->hwndPdfkaRail) HwndSetVisible(win->hwndPdfkaRail, railDx > 0);
 +    SetVis(win->measurementSlot, showMeasure);
 +    win->measurementSlot->dx = showMeasure ? PdfkaMeasurementWidth() : 0;
 +    if (win->measurementDock) HwndSetVisible(win->measurementDock, showMeasure);
  
      win->sidebarTopSlot->dx = sidebarDxApplied;
      win->sidebarTopSlot->dy = tocDy;
-@@ -7850,7 +7859,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7850,7 +7866,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
               updateToolbars && showCaption && !capTwoRow && !vertical);
      BindSlot(win->capTabsRow2, win->tabsCtrl ? win->tabsCtrl->hwnd : nullptr, &dh,
               updateToolbars && capTwoRow && capHasFileTabs);
@@ -393,25 +467,27 @@ index 5a7b9a4..f3415d8 100644
      BindSlot(win->toolbarBottomSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && toolbarBottom);
      BindSlot(win->sigBarSlot, hwndSigBar, &dh, showSigBar);
      BindSlot(win->pageInfoBarSlot, hwndInfoBar, &dh, infoBarRow);
-@@ -7865,6 +7875,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7865,6 +7882,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      BindSlot(win->favoritesTabSlot, win->favoritesTabPanel->hwnd, &dh, favAsTab);
      bool splitChanged = curState.splitVisible || (win->hwndSplit && HwndIsVisible(win->hwndSplit));
      BindSlot(win->canvasSlot, win->hwndCanvas, &dh, !discardCanvasBits && !splitChanged);
 +    if (win->measurementSlot->hwnd != win->measurementDock) win->measurementSlot->lastBounds = {};
++    if (win->pdfkaRailSlot->hwnd != win->hwndPdfkaRail) win->pdfkaRailSlot->lastBounds = {};
++    BindSlot(win->pdfkaRailSlot, win->hwndPdfkaRail, &dh, railDx > 0);
 +    BindSlot(win->measurementSlot, win->measurementDock, &dh, showMeasure);
      BindSlot(win->aiChatSlot, win->hwndAiChatBox, &dh, aiChatVisible);
  
      win->chromeLayout->Layout(Tight({rc.dx, rc.dy}));
-@@ -7877,7 +7889,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7877,7 +7898,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          win->tabColumnSlot,     win->tabsSlot,          win->menuSlot,          win->toolbarTopSlot,
          win->toolbarBottomSlot, win->capMenuSlot,       win->capTabsRow1,       win->capTabsRow2,
          win->sidebarTopSlot,    win->sidebarMiddleSlot, win->sidebarBottomSlot, win->favoritesTabSlot,
 -        win->canvasSlot,        win->aiChatSlot,        win->sigBarSlot,        win->pageInfoBarSlot};
-+        win->measurementSlot,   win->canvasSlot,        win->aiChatSlot,        win->sigBarSlot,        win->pageInfoBarSlot};
++        win->pdfkaRailSlot,      win->measurementSlot,   win->canvasSlot,        win->aiChatSlot,        win->sigBarSlot,        win->pageInfoBarSlot};
      for (HwndSlot* s : chromeSlots) {
          ClearSlotDefer(s);
      }
-@@ -7897,6 +7909,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7897,6 +7918,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      }
  
      dh.End();
@@ -421,7 +497,7 @@ index 5a7b9a4..f3415d8 100644
      SigBarSetVisible(win, showSigBar);
      if (showSigBar) {
          SigBarUpdate(win);
-@@ -8109,6 +8124,7 @@ static void FrameUpdateUi(MainWindow* win) {
+@@ -8109,6 +8133,7 @@ static void FrameUpdateUi(MainWindow* win) {
      }
      if (ui.toolbarDirty) {
          ui.toolbarDirty = false;
@@ -429,7 +505,7 @@ index 5a7b9a4..f3415d8 100644
          if (win->hwndToolbar) {
              RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
          }
-@@ -14013,6 +14029,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+@@ -14013,6 +14038,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
      gfx.FillPath(&br, &path);
  }
  
@@ -448,7 +524,7 @@ index 5a7b9a4..f3415d8 100644
  static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      int button = bi->id;
      if (!bi->visible) {
-@@ -14036,7 +14064,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14036,7 +14073,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
  
      if (isSysButton) {
@@ -457,7 +533,7 @@ index 5a7b9a4..f3415d8 100644
          SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
          gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
-@@ -14077,7 +14105,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14077,7 +14114,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          } else if (isClose && (isHot || isPushed)) {
              iconCol = kColWhite;
          } else {
@@ -466,7 +542,7 @@ index 5a7b9a4..f3415d8 100644
          }
  
          // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
-@@ -14096,7 +14124,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14096,7 +14133,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          int iconPx = DpiScale(kCaptionGlyphDip);
          DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
      } else if (button == CB_MENU) {
@@ -475,7 +551,7 @@ index 5a7b9a4..f3415d8 100644
          gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
          if (win->isMenuOpen) {
-@@ -14110,14 +14138,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14110,14 +14147,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          }
  
          if (buttonRGB != 1) {
@@ -493,7 +569,7 @@ index 5a7b9a4..f3415d8 100644
          u8 r, g, b;
          UnpackColor(c, r, g, b);
          float width = floorf((float)rc.dy / 8.0f);
-@@ -14127,7 +14155,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14127,7 +14164,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
              gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
          }
      } else if (button == CB_SYSTEM_MENU) {
@@ -502,7 +578,7 @@ index 5a7b9a4..f3415d8 100644
          gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
          int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
          int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
-@@ -14287,7 +14315,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14287,7 +14324,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  SetLayout(memDC, 0);
              }
              {
@@ -511,7 +587,7 @@ index 5a7b9a4..f3415d8 100644
                  RECT rcFill = ToRECT(captionArea);
                  HdcFillRect(memDC, ToRect(rcFill), brCap);
                  DeleteObject(brCap);
-@@ -14304,7 +14332,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14304,7 +14341,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  title.dx -= 2 * pad;
                  if (!title.IsEmpty()) {
                      SetBkMode(memDC, TRANSPARENT);
@@ -520,7 +596,7 @@ index 5a7b9a4..f3415d8 100644
                      uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                      if (isRtl) {
                          flags |= DT_RIGHT | DT_RTLREADING;
-@@ -14730,7 +14758,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14730,7 +14767,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
          Rect rc = HwndClientRect(hwnd);
          DoubleBuffer buffer(hwnd, rc);
          HDC memDC = buffer.GetDC();
@@ -529,7 +605,7 @@ index 5a7b9a4..f3415d8 100644
          HdcFillRect(memDC, rc, bg);
          DeleteObject(bg);
          for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
-@@ -14772,7 +14800,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14772,7 +14809,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  
@@ -539,18 +615,22 @@ index 5a7b9a4..f3415d8 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..77da963 100644
+index 567a088..db6014c 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
-@@ -57,6 +57,7 @@
+@@ -57,6 +57,11 @@
  #include "ReadAloud.h"
  #include "Toolbar.h"
  #include "ToolbarCommon.h"
 +#include "WorkspaceToolbarModel.h"
++#include "MeasurementToolbar.h"
++
++int PdfkaActiveMeasure(MainWindow*);
++void PdfkaPickMeasure(MainWindow*, int);
  
  // https://docs.microsoft.com/en-us/windows/win32/controls/toolbar-control-reference
  
-@@ -337,6 +338,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
+@@ -337,6 +342,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
      ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
  }
  
@@ -561,7 +641,7 @@ index 567a088..77da963 100644
  // TODO: this is called too often
  // TODO: also set checked state instead of calling SetToolbarButtonCheckedState() all over
  void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
-@@ -354,6 +359,11 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -354,6 +363,11 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
          // by position, not by command availability.
          if (setButtonsVisibility && cmdId != WarningMsgId && cmdId != 0) {
              bool hide = !IsCmdAvailable(win, cmdId, ctx);
@@ -573,7 +653,7 @@ index 567a088..77da963 100644
              visibilityChanged |= SetToolbarButtonHiddenByIdx(win, i, hide);
          }
          if (!HasToolbarButtonContent(tb)) {
-@@ -444,7 +454,15 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -444,7 +458,15 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
          }
      }
  
@@ -590,7 +670,7 @@ index 567a088..77da963 100644
          VirtHost* host = ToolbarHost(win);
          if (host) {
              if (host->vroot) {
-@@ -457,7 +475,7 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -457,7 +479,7 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
  
      // reposition the floating find bar over the search icon (and hide it if the
      // current document doesn't support find) when toolbar buttons change
@@ -599,7 +679,32 @@ index 567a088..77da963 100644
          FindBarReposition(win);
      }
  
-@@ -946,6 +964,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+@@ -866,7 +888,24 @@ struct ToolbarZoomButton : VirtButton {
+ 
+ // shows the current zoom; on zoom, page and window size changes, since a fit
+ // mode's zoom follows the page and the window
++static void SyncPdfkaZoom(MainWindow* win) {
++    auto* tb = win->toolbarVirt;
++    if (!tb || !tb->pdfZoom || !win->ctrl || tb->pdfZoom->IsAdjusting()) return;
++    int pct = (int)(win->ctrl->GetZoomVirtual(true) + 0.5f);
++    if (pct > 0) tb->pdfZoom->SetValue(WorkspaceZoomPosition(pct), false);
++}
++
++struct PdfkaZoomSlider final : VirtSlider {
++    MainWindow* ownerWin = nullptr;
++    void Commit() {
++        if (!ownerWin->IsDocLoaded() || !ownerWin->AsFixed() || !ownerWin->hwndWorkspace ||
++            !HwndIsVisible(ownerWin->hwndWorkspace)) return;
++        SmartZoom(ownerWin, (float)WorkspaceZoomPercent(value), nullptr, true);
++    }
++};
++
+ void UpdateToolbarZoomText(MainWindow* win) {
++    SyncPdfkaZoom(win);
+     VirtHost* host = ToolbarHost(win);
+     ToolbarVirt* tb = host ? win->toolbarVirt : nullptr;
+     if (!tb || !tb->zoomText) {
+@@ -946,6 +985,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
          ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, fg, TbBgColor());
          ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, dis, TbBgColor());
      }
@@ -607,7 +712,7 @@ index 567a088..77da963 100644
      if (tb->pageLabel) {
          tb->pageLabel->SetColor(kColText, TbTextColor());
      }
-@@ -1707,7 +1726,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
+@@ -1707,7 +1747,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
      Rect work = GetWorkAreaRect(anchor, nullptr);
      int above = anchor.y - work.y;
      int below = work.Bottom() - anchor.Bottom();
@@ -616,7 +721,7 @@ index 567a088..77da963 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2748,270 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2769,346 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -645,12 +750,16 @@ index 567a088..77da963 100644
 +    Pixmap* selectedGlyph = nullptr;
 +    bool light = false;
 +    bool SelectedTool() const {
-+        int cmd = kWorkspaceActions[WorkspaceActionIndex(id)].command;
-+        return (cmd == CmdMeasure && ownerWin->measurementToolbar) ||
++        int idx = WorkspaceActionIndex(id);
++        if (idx < 0) return false;
++        auto& action = kWorkspaceActions[idx];
++        int cmd = action.command;
++        return (cmd == CmdMeasure && PdfkaActiveMeasure(ownerWin) == action.measureTool) ||
++               (IsPlacingAnnotation(ownerWin) && ownerWin->annotPlacement.cmdId == cmd) ||
 +               (cmd == CmdToggleEditPDF && ownerWin->pdfAnnotationsToolbarEnabled);
 +    }
 +    Size GetIdealSize() override {
-+        if (compact) return {DpiScale(32), DpiScale(32)};
++        if (compact) return {DpiScale(29), DpiScale(32)};
 +        Size sz = VirtButton::GetIdealSize();
 +        return {std::max(sz.dx, DpiScale(48)), sz.dy};
 +    }
@@ -691,6 +800,11 @@ index 567a088..77da963 100644
 +        case CmdFindInFiles: return gIconSearch;
 +        case CmdProperties: return gIconListDetails;
 +        case CmdMeasure: return gIconArrowsDiagonal;
++        case CmdAnnotationHighlightBrush: return gIconAnnotHighlightBrush;
++        case CmdCreateAnnotFreeText: return gIconAnnotFreeText;
++        case CmdCreateAnnotText: return gIconAnnotText;
++        case CmdCreateAnnotLine: return gIconAnnotLine;
++        case CmdCreateAnnotSquare: return gIconAnnotSquare;
 +        case CmdToggleLayers: return gIconSidebarLayers;
 +        case CmdToggleLineWeights: return gIconAnnotLine;
 +        case CmdToggleEngineeringDrawingEnhance: return gIconEye;
@@ -713,10 +827,16 @@ index 567a088..77da963 100644
 +        tb->workspaceHost->bgColor = TbBgColor();
 +        tb->workspaceHost->Invalidate(true);
 +    }
-+    for (VirtCtrl* w : tb->workspaceItems) {
++    if (tb->railHost) {
++        tb->railHost->bgColor = PdfkaLight() ? MkRgb(245, 248, 250) : TbBgColor();
++        tb->railHost->Invalidate(true);
++    }
++    auto style = [&](VirtCtrl* w, const WorkspaceActionInfo& item) {
 +        ApplyToolbarItemColors(w);
 +        auto* b = static_cast<WorkspaceButton*>(w);
-+        Str icon(WorkspaceIcon(kWorkspaceActions[WorkspaceActionIndex(w->id)].command));
++        const char* svg = item.measureTool == 6 ? gIconAnnotPolyLine : item.measureTool == 5 ? gIconAnnotPolygon :
++                          item.measureTool == 4 ? gIconSettings : WorkspaceIcon(item.command);
++        Str icon(svg);
 +        b->light = PdfkaLight();
 +        if (b->light) {
 +            b->SetColor(kColBtnText, kPdfkaInk);
@@ -726,14 +846,17 @@ index 567a088..77da963 100644
 +        b->selectedGlyph = b->light ? GetCachedPixmapForSvg(icon, size, size, kColWhite, kPdfkaTeal) : nullptr;
 +        b->glyph = GetCachedPixmapForSvg(icon, size, size, b->light ? kPdfkaInk : TbTextColor(), TbBgColor());
 +        b->muted = GetCachedPixmapForSvg(icon, size, size, TbDisabledColor(), TbBgColor());
-+    }
++    };
++    for (auto* w : tb->workspaceItems) style(w, kWorkspaceActions[WorkspaceActionIndex(w->id)]);
++    for (auto* w : tb->railItems) style(w, kWorkspaceExtra[w->id - kWorkspaceRailId]);
 +}
 +
 +static bool WorkspaceActionEnabled(MainWindow* win, AppCommandCtx* ctx, int cmdId) {
 +    // Respect permissions, document type and existing tool/command gates.
 +    // Leave the action visible (but gray) when it cannot run.
 +    return ctx->isDocLoaded && ctx->isPdf && IsCmdAvailable(win, cmdId, ctx) && IsCmdEnabled(win, cmdId, ctx) &&
-+           (!IsPlacingAnnotation(win) || cmdId == CmdToggleEditPDF);
++           (!IsPlacingAnnotation(win) || cmdId == CmdToggleEditPDF || cmdId == CmdMeasure ||
++            CommandUsesPlacementMode(cmdId) || cmdId == CmdAnnotationHighlightBrush);
 +}
 +
 +static bool UpdateWorkspaceToolbar(MainWindow* win, AppCommandCtx* ctx) {
@@ -754,7 +877,33 @@ index 567a088..77da963 100644
 +        bool enabled = !cmd || WorkspaceActionEnabled(win, ctx, cmd);
 +        if (w->IsEnabled() != enabled) w->SetIsEnabled(enabled);
 +    }
++    for (auto* w : tb->railItems) {
++        int cmd = kWorkspaceExtra[w->id - kWorkspaceRailId].command;
++        bool enabled = WorkspaceActionEnabled(win, ctx, cmd);
++        if (w->IsEnabled() != enabled) w->SetIsEnabled(enabled);
++    }
++    int placing = IsPlacingAnnotation(win) ? win->annotPlacement.cmdId : 0;
++    if (tb->pdfkaPlacement != placing && tb->workspaceHost) {
++        tb->pdfkaPlacement = placing;
++        tb->workspaceHost->Invalidate(true);
++    }
 +    return layoutChanged;
++}
++
++static void PdfkaDispatch(MainWindow* win, const WorkspaceActionInfo& action) {
++    int cmd = action.command;
++    if (cmd == CmdMeasure) {
++        PdfkaPickMeasure(win, action.measureTool);
++        return;
++    }
++    if (CommandUsesPlacementMode(cmd) || cmd == CmdAnnotationHighlightBrush || cmd == CmdToggleEditPDF) {
++        CloseMeasurement(win);
++        if (IsPlacingAnnotation(win) && win->annotPlacement.cmdId == cmd) {
++            CancelAnnotationPlacement(win);
++            return;
++        }
++    }
++    ToolbarPostCommand(win, cmd);
 +}
 +
 +static void OnWorkspaceButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
@@ -767,6 +916,15 @@ index 567a088..77da963 100644
 +    if (!ctx.isDocLoaded || !ctx.isPdf) {
 +        return;
 +    }
++    if (w->id >= kWorkspaceRailId && w->id < kWorkspaceRailId + kWorkspaceRailCount) {
++        const auto& item = kWorkspaceExtra[w->id - kWorkspaceRailId];
++        if (WorkspaceActionEnabled(win, &ctx, item.command)) {
++            ev->didHandle = true;
++            HideToolbarHoverDropdown(win);
++            PdfkaDispatch(win, item);
++        }
++        return;
++    }
 +    int index = WorkspaceActionIndex(w->id);
 +    if (index < 0) return;
 +    if (index == kWorkspaceMore) {
@@ -776,7 +934,9 @@ index 567a088..77da963 100644
 +        HMENU menu = CreatePopupMenu();
 +        if (!menu) return;
 +        for (const auto& item : kWorkspaceExtra) {
-+            if (item.command == CmdMergePDF) AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
++            if (item.command == CmdMergePDF || item.command == CmdZoomToSelection ||
++                item.command == CmdCreateAnnotCircle || item.command == CmdToggleSplitView)
++                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 +            UINT flags = WorkspaceActionEnabled(win, &ctx, item.command) ? MF_STRING : MF_GRAYED;
 +            AppendMenuW(menu, flags, item.command, ToWStrTemp(WorkspaceLabel(item.label, item.labelRu)).s);
 +        }
@@ -796,7 +956,7 @@ index 567a088..77da963 100644
 +        AppCommandCtx fresh = NewAppCommandCtx(win, Point{0, 0});
 +        for (const auto& item : kWorkspaceExtra) {
 +            if (item.command == selected && WorkspaceActionEnabled(win, &fresh, selected)) {
-+                ToolbarPostCommand(win, selected);
++                PdfkaDispatch(win, item);
 +                break;
 +            }
 +        }
@@ -807,8 +967,8 @@ index 567a088..77da963 100644
 +        return;
 +    }
 +    HideToolbarHoverDropdown(win);
-+    ToolbarPostCommand(win, cmdId);
 +    ev->didHandle = true;
++    PdfkaDispatch(win, kWorkspaceActions[index]);
 +}
 +
 +static bool WorkspacePrototypeEnabled();
@@ -820,8 +980,8 @@ index 567a088..77da963 100644
 +};
 +
 +static constexpr WorkspaceGroup kPdfkaGroups[] = {
-+    {0, "Document", "Документ"}, {3, "Navigation", "Навигация"},
-+    {7, "Measure and mark up", "Измерения и разметка"}, {10, "Drawing", "Чертёж"},
++    {0, "Document", "Документ"}, {3, "Measurements", "Измерения"},
++    {7, "Markup", "Разметка"}, {13, "Drawing", "Чертёж"},
 +};
 +
 +static void PaintWorkspaceGroups(MainWindow* win, VirtHostPaintEvent* ev) {
@@ -869,12 +1029,33 @@ index 567a088..77da963 100644
 +        b->id = kWorkspaceActionId + i;
 +        b->isRtl = row->rtl;
 +        b->cornerRadius = DpiScale(4);
-+        b->textPadding = {DpiScale(28), DpiScale(7), DpiScale(5), DpiScale(7)};
-+        if (item.command) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
++        b->textPadding = {DpiScale(28), DpiScale(5), DpiScale(5), DpiScale(5)};
++        if (item.command && item.measureTool < 0) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
 +        else b->SetTooltip(label);
 +        b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
 +        VecAppend(tb->workspaceItems, (VirtCtrl*)b);
 +        row->AddChild(b);
++    }
++    if (tb->railHost) {
++        auto* rail = new VBox();
++        rail->alignCross = CrossAxisAlign::Stretch;
++        rail->gap = DpiScale(4);
++        for (int i = 0; i < kWorkspaceRailCount; ++i) {
++            const auto& item = kWorkspaceExtra[i];
++            Str label = WorkspaceLabel(item.label, item.labelRu);
++            auto* b = new WorkspaceButton(label, tb->platformFont);
++            b->id = kWorkspaceRailId + i;
++            b->ownerWin = win;
++            b->isRtl = row->rtl;
++            b->ellipsis = true;
++            b->cornerRadius = DpiScale(4);
++            b->textPadding = {DpiScale(28), DpiScale(1), DpiScale(5), DpiScale(1)};
++            b->SetTooltip(ToolbarTipTemp(item.command, label, false));
++            b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
++            VecAppend(tb->railItems, (VirtCtrl*)b);
++            rail->AddChild(b);
++        }
++        tb->railHost->SetLayout(new Padding(rail, DpiScaledInsets(4)));
 +    }
 +    tb->workspaceContainer = new Padding(row, Insets{DpiScale(4), padX, DpiScale(4), padX});
 +    RefreshWorkspaceColors(win);
@@ -887,16 +1068,18 @@ index 567a088..77da963 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3024,8 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3121,10 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
 +    tb->workspaceContainer = nullptr;
 +    VecReset(tb->workspaceItems);
++    VecReset(tb->railItems);
++    tb->pdfZoom = nullptr;
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3035,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3134,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -905,7 +1088,28 @@ index 567a088..77da963 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2901,6 +3186,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3238,20 @@ static void BuildToolbarLayout(MainWindow* win) {
+         }
+         VecAppend(tb->items, w);
+         box->AddChild(w);
++        if (tb->workspaceHost && bi.cmdId == CmdZoomOut && !tb->pdfZoom &&
++            str::IsEmptyOrWhiteSpace(gSettings->toolbarCustomLayout)) {
++            auto* slider = new PdfkaZoomSlider();
++            slider->ownerWin = win;
++            slider->minVal = 0;
++            slider->maxVal = 120;
++            slider->value = WorkspaceZoomPosition(100);
++            slider->idealDx = DpiScale(144);
++            slider->onValueCommitted = MkMethod0<PdfkaZoomSlider, &PdfkaZoomSlider::Commit>(slider);
++            slider->SetTooltip(WorkspaceLabel("Zoom on release", "Масштаб при отпускании"));
++            slider->SetVisibility(Visibility::Collapse);
++            tb->pdfZoom = slider;
++            box->AddChild(slider);
++        }
+     }
+ 
+     auto* annotationBox = new HBox();
+@@ -2901,6 +3299,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -915,7 +1119,7 @@ index 567a088..77da963 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3202,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3315,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -929,7 +1133,7 @@ index 567a088..77da963 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3230,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3343,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -938,7 +1142,7 @@ index 567a088..77da963 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3266,17 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3379,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -951,22 +1155,30 @@ index 567a088..77da963 100644
 +            tb->workspaceHost->SetFont(tb->platformFont);
 +            tb->workspaceHost->onPaintBackground = MkFunc1(PaintToolbarBackground, win);
 +            tb->workspaceHost->onPaint = MkFunc1(PaintWorkspaceGroups, win);
++            args.className = WStrL(L"PDFKA_RAIL");
++            tb->railHost = VirtHost::Create(args);
++            if (tb->railHost) {
++                win->hwndPdfkaRail = tb->railHost->native;
++                tb->railHost->SetFont(tb->platformFont);
++            }
 +        }
 +    }
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3312,9 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3431,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
 +    RemovePropW(win->hwndFrame, L"PDFka.Light");
 +    win->hwndWorkspace = nullptr;
++    win->hwndPdfkaRail = nullptr;
++    delete tb->railHost;
 +    delete tb->workspaceHost;
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3340,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3461,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -980,7 +1192,7 @@ index 567a088..77da963 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3385,27 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3506,27 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -989,7 +1201,7 @@ index 567a088..77da963 100644
 +    if (!tb || !tb->workspaceHost || dx <= 0) return 0;
 +    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() != Visibility::Collapse) {
 +        // Keep the command names in tooltips even when the row is icon-only.
-+        int namedWidth = DpiScale(96);
++        int namedWidth = DpiScale(70);
 +        for (auto* w : tb->workspaceItems) {
 +            auto* b = static_cast<WorkspaceButton*>(w);
 +            namedWidth += std::max(b->VirtButton::GetIdealSize().dx, DpiScale(48));
@@ -1008,7 +1220,7 @@ index 567a088..77da963 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3415,20 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3536,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -1017,6 +1229,13 @@ index 567a088..77da963 100644
 +    if (tb->workspaceHost && str::IsEmptyOrWhiteSpace(gSettings->toolbarCustomLayout)) {
 +        bool narrow = dx < DpiScale(670) && tb->workspaceContainer &&
 +                      tb->workspaceContainer->GetVisibility() == Visibility::Visible;
++        bool pdf = tb->workspaceContainer && tb->workspaceContainer->GetVisibility() == Visibility::Visible;
++        if (tb->pdfZoom) {
++            bool show = pdf && dx >= DpiScale(835);
++            Visibility state = show ? Visibility::Visible : Visibility::Collapse;
++            if (tb->pdfZoom->GetVisibility() != state) tb->pdfZoom->SetVisibility(state);
++            if (show) SyncPdfkaZoom(win);
++        }
 +        for (int i = 0; i < len(tb->items); i++) {
 +            auto* w = tb->items[i];
 +            if (auto* icon = AsVirtIconButton(w)) {
@@ -1029,38 +1248,53 @@ index 567a088..77da963 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3252,3 +3601,11 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3729,15 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
 +
 +int PdfkaMeasurementWidth() {
-+    return DpiScale(336);
++    return DpiScale(300);
 +}
 +
 +bool PdfkaMeasurementFits(int width, int height) {
 +    return WorkspaceDockFits(width, height, PdfkaMeasurementWidth(), DpiScale(320), DpiScale(440));
 +}
++
++int PdfkaRailWidth(int width, int height) {
++    return WorkspaceShowRail(width, height, DpiScale(730), DpiScale(310)) ? DpiScale(72) : 0;
++}
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..cbac280 100644
+index 1d87d0b..1401862 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
-@@ -24,6 +24,9 @@ struct ILayout;
+@@ -19,11 +19,16 @@ struct VirtText;
+ struct ToolbarPageTotal;
+ struct VirtHost;
+ struct VirtIconButton;
++struct VirtSlider;
+ struct Edit;
+ struct ILayout;
  struct Wrap;
  
  void CreateToolbar(MainWindow*);
 +int PdfkaWorkspaceHeight(MainWindow*, int width);
 +bool PdfkaMeasurementFits(int width, int height);
 +int PdfkaMeasurementWidth();
++int PdfkaRailWidth(int width, int height);
  void ReCreateToolbar(MainWindow* win);
  void DestroyToolbar(MainWindow* win);
  void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
-@@ -148,6 +151,10 @@ struct ToolbarVirt {
+@@ -148,6 +153,14 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
 +    // Workspace strip: non-owning pointers; root layout owns the controls.
 +    VirtHost* workspaceHost = nullptr;
++    VirtHost* railHost = nullptr;
++    Vec<VirtCtrl*> railItems;
++    VirtSlider* pdfZoom = nullptr;
++    int pdfkaPlacement = 0;
 +    ILayout* workspaceContainer = nullptr;
 +    Vec<VirtCtrl*> workspaceItems;
      VirtText* pageLabel = nullptr;
@@ -1068,10 +1302,10 @@ index 1d87d0b..cbac280 100644
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..6b3636c
+index 0000000..67840f4
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,95 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -1081,6 +1315,7 @@ index 0000000..6b3636c
 +    int command;
 +    const char* label;
 +    const char* labelRu;
++    int measureTool = -1;
 +};
 +
 +inline constexpr WorkspaceActionInfo kWorkspaceActions[] = {
@@ -1088,22 +1323,37 @@ index 0000000..6b3636c
 +    {CmdSaveAnnotations, "Save changes", "Сохранить"},
 +    {CmdPrint, "Print", "Печать"},
 +
-+    {CmdToggleSidebar, "Sidebar", "Панель"},
-+    {CmdToggleThumbnails, "Pages", "Листы"},
-+    {CmdToggleBookmarks, "Bookmarks", "Закладки"},
-+    {CmdZoomToSelection, "Zoom selection", "К выделению"},
++    {CmdMeasure, "Length", "Длина", 0},
++    {CmdMeasure, "Perimeter", "Периметр", 6},
++    {CmdMeasure, "Area", "Площадь", 5},
++    {CmdMeasure, "Calibrate", "Калибровка", 4},
 +
-+    {CmdMeasure, "Measure", "Измерить"},
++    {CmdAnnotationHighlightBrush, "Highlight", "Маркер"},
++    {CmdCreateAnnotFreeText, "Text", "Текст"},
++    {CmdCreateAnnotText, "Note", "Заметка"},
++    {CmdCreateAnnotLine, "Line", "Линия"},
++    {CmdCreateAnnotSquare, "Rectangle", "Рамка"},
 +    {CmdToggleEditPDF, "Mark up", "Разметка"},
-+    {CmdFindAnnotation, "Comments", "Замечания"},
 +
-+    {CmdToggleLayers, "Layers", "Слои"},
 +    {CmdToggleLineWeights, "Line weights", "Линии"},
 +    {CmdToggleEngineeringDrawingEnhance, "Enhance drawing", "Чёткость"},
 +    {0, "More", "Ещё"},
 +};
 +
++// The first entries also appear on the side rail in wide windows.
++constexpr int kWorkspaceRailCount = 5;
 +inline constexpr WorkspaceActionInfo kWorkspaceExtra[] = {
++    {CmdToggleThumbnails, "Pages", "Листы"},
++    {CmdToggleBookmarks, "Bookmarks", "Закладки"},
++    {CmdToggleLayers, "Layers", "Слои"},
++    {CmdFindAnnotation, "Comments", "Заметки"},
++    {CmdToggleSidebar, "Sidebar", "Панель"},
++    {CmdZoomToSelection, "Zoom selection", "К выделению"},
++    {CmdSinglePageView, "Single page", "Одна страница"},
++    {CmdFacingView, "Facing pages", "Две страницы"},
++    {CmdToggleContinuousView, "Continuous view", "Непрерывно"},
++    {CmdCreateAnnotCircle, "Ellipse", "Эллипс"},
++    {CmdCreateAnnotInk, "Ink", "Карандаш"},
 +    {CmdToggleSplitView, "Split view", "Два вида"},
 +    {CmdFindInFiles, "Search files", "Поиск в PDF"},
 +    {CmdProperties, "Properties", "Свойства"},
@@ -1120,7 +1370,25 @@ index 0000000..6b3636c
 +constexpr int kWorkspaceActionCount = sizeof(kWorkspaceActions) / sizeof(kWorkspaceActions[0]);
 +constexpr int kWorkspaceMore = kWorkspaceActionCount - 1;
 +constexpr int kWorkspaceActionId = CmdLast + 24;
-+static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
++constexpr int kWorkspaceRailId = kWorkspaceActionId + kWorkspaceActionCount;
++static_assert(kWorkspaceRailId + kWorkspaceRailCount <= CmdFirstCustom);
++
++constexpr bool WorkspaceShowRail(int width, int height, int minWidth, int minHeight) {
++    return width >= minWidth && height >= minHeight;
++}
++
++// A fine range around normal reading sizes, with larger steps for plans.
++constexpr int WorkspaceZoomPercent(int pos) {
++    return pos <= 30 ? 10 + pos * 3 : pos <= 60 ? 100 + (pos - 30) * 10 :
++           pos <= 90 ? 400 + (pos - 60) * 40 : 1600 + (pos - 90) * 160;
++}
++
++constexpr int WorkspaceZoomPosition(int percent) {
++    int i = 0;
++    while (i < 120 && 2 * percent > WorkspaceZoomPercent(i) + WorkspaceZoomPercent(i + 1)) ++i;
++    return i;
++}
++
 +
 +constexpr int WorkspaceActionIndex(int id) {
 +    return id >= kWorkspaceActionId && id < kWorkspaceActionId + kWorkspaceActionCount ? id - kWorkspaceActionId : -1;
