@@ -20,7 +20,7 @@ try {
     Invoke-PdfkaProcess git @('apply','--check',$patch)
     Invoke-PdfkaProcess git @('apply','--index',$patch)
     Invoke-PdfkaProcess git @('diff','--cached','--check')
-    $expected = @('src/MainWindow.h','src/Toolbar.cpp','src/Toolbar.h','src/WorkspaceToolbarModel.h')
+    $expected = @('src/MainWindow.h','src/SumatraPDF.cpp','src/Toolbar.cpp','src/Toolbar.h','src/WorkspaceToolbarModel.h','src/gui/win/TabsCtrl.cpp')
     if (Compare-Object $expected @(git diff --cached --name-only)) { throw 'Unexpected patch scope' }
     New-Item -ItemType Directory -Path '.work' -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/locale/ru.txt" -Destination '.work/translations.txt'
@@ -30,6 +30,8 @@ try {
         Copy-Item -LiteralPath "out/rel64/$file" -Destination $dist -Force
     }
     Copy-Item -Path 'COPYING*','AUTHORS*' -Destination $dist -Force
+    New-Item -ItemType Directory -Path (Join-Path $dist 'locale') -Force | Out-Null
+    Copy-Item -LiteralPath "$PSScriptRoot/locale/ru.txt" -Destination "$dist/locale/ru.txt" -Force
     Copy-Item -LiteralPath $patch -Destination $dist -Force
     Copy-Item -Path "$PSScriptRoot/launch/*.cmd","$PSScriptRoot/README.md" -Destination $dist -Force
     @("SumatraPDF $revision","PDFka $env:GITHUB_SHA") | Set-Content "$dist/versions.txt"

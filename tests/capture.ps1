@@ -39,11 +39,21 @@ foreach ($mode in 1,0) {
         $r = [int[]]::new(4)
         [Win]::GetWindowRect($bar,$r)
         $r | Out-File "shots/bounds-$mode.txt"
+        $top = [Win]::FindWindowEx($h,0,'PDFKA_WORKSPACE',$null)
+        if (!$mode -and $top) { throw 'Classic launcher created workspace' }
         if ($mode) {
+            if (!$top) { throw 'Missing workspace' }
+            $nav = $bar
+            $bar = $top
+            $bottom = [int[]]::new(4)
+            [Win]::GetWindowRect($nav,$bottom)
+            [Win]::GetWindowRect($bar,$r)
+            $r | Out-File 'shots/top.txt'
+            if ($bottom[1] -le $r[3]) { throw 'Navigation must be below workspace' }
             Save-PdfkaWindow $bar "view" 2
             $frame = [int[]]::new(4)
             [Win]::GetWindowRect($h,$frame)
-            if ([Math]::Abs(($frame[2]-$frame[0])-($r[2]-$r[0])) -gt 32 -or ($r[3]-$r[1]) -gt 160 -or ($r[3]-$r[1]) -lt 50) {
+            if ([Math]::Abs(($frame[2]-$frame[0])-($r[2]-$r[0])) -gt 32 -or ($r[3]-$r[1]) -gt 160 -or ($r[3]-$r[1]) -lt 25) {
                 throw "Unexpected toolbar bounds: $r"
             }
             # Normal Maximize command after the untouched direct-open capture.
@@ -63,6 +73,11 @@ foreach ($mode in 1,0) {
                 Save-PdfkaWindow $bar "tools-$x" 2
                 Save-PdfkaWindow $h "window-$x" 2
             }
+            $hashes = @(Get-ChildItem shots/tools-*.png | Get-FileHash | Select-Object -ExpandProperty Hash -Unique)
+            if ($hashes.Count -ne 4) { throw 'Expected four distinct toolbar captures' }
+            [Win]::SendMessage($h,273,528,0)
+            Start-Sleep -Seconds 1
+            Save-PdfkaWindow $h 'navigation' 2
         }
     } finally {
         if (!$p.HasExited) {

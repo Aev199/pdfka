@@ -1,18 +1,87 @@
 diff --git a/src/MainWindow.h b/src/MainWindow.h
-index 7dbfd82..7c9b722 100644
+index 7dbfd82..0e18d13 100644
 --- a/src/MainWindow.h
 +++ b/src/MainWindow.h
-@@ -292,6 +292,8 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
+@@ -291,7 +291,10 @@ struct MainWindow { // NOLINT(clang-analyzer-optin.performance.Padding)
+     Func1List<MainWindow*> overlayScrollOnMoved;
  
      HWND hwndToolbar = nullptr;
++    HWND hwndWorkspace = nullptr; // owned by toolbarVirt->workspaceHost
      ToolbarVirt* toolbarVirt = nullptr;
 +    // Per window; survives DPI/theme changes that recreate the toolbar.
 +    int workspaceMode = 0;
      HWND hwndMenuReBar = nullptr;
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
+diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
+index 5a7b9a4..995787e 100644
+--- a/src/SumatraPDF.cpp
++++ b/src/SumatraPDF.cpp
+@@ -7696,7 +7696,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     bool showTabsBar = !vertical && !win->IsFullScreenOrPresentation() && !win->tabsInTitlebar && win->tabsVisible;
+     bool showMenuRebar = showingMenuBar && (!win->tabsInTitlebar || win->IsFullScreen());
+     bool showToolbar = win->isToolbarVisible;
+-    bool toolbarBottom = showToolbar && ToolbarAtBottom();
++    int workspaceDy = showToolbar ? PdfkaWorkspaceHeight(win, rc.dx) : 0;
++    bool splitTools = workspaceDy > 0;
++    bool toolbarBottom = showToolbar && (splitTools || ToolbarAtBottom());
+ 
+     int tabHeight = GetTabbarHeight(win->hwndFrame);
+     if (win->tabsCtrl) {
+@@ -7738,11 +7740,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     win->tabColumnSlot->dx = columnDx;
+     int bodyDx = rc.dx - (showColumn ? columnDx + kSplitterDx : 0);
+     SetVis(win->menuSlot, showMenuRebar);
+-    SetVis(win->toolbarTopSlot, showToolbar && !toolbarBottom);
++    SetVis(win->toolbarTopSlot, splitTools || (showToolbar && !toolbarBottom));
+     SetVis(win->toolbarBottomSlot, showToolbar && toolbarBottom);
+     win->tabsSlot->dy = tabHeight;
+     win->menuSlot->dy = menuBarDy;
+-    win->toolbarTopSlot->dy = rebarDy;
++    win->toolbarTopSlot->dy = splitTools ? workspaceDy : rebarDy;
+     win->toolbarBottomSlot->dy = rebarDy;
+     bool showSigBar = !favAsTab && SigBarWanted(win);
+     HWND hwndSigBar = showSigBar ? SigBarEnsure(win) : nullptr;
+@@ -7782,7 +7784,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+         if (!showColumn || win->sidebarDx <= sidebarDxApplied) win->sidebarDx = sidebarDxApplied;
+     }
+ 
+-    int chromeDy = captionHeight + (showTabsBar ? tabHeight : 0) + menuBarDy + rebarDy + sigBarDy + infoBarDy;
++    int chromeDy = captionHeight + (showTabsBar ? tabHeight : 0) + menuBarDy + rebarDy + workspaceDy + sigBarDy + infoBarDy;
+     int contentDy = std::max(rc.dy - chromeDy, 0);
+ 
+     // the bottom panel takes what the top and middle ones leave
+@@ -7850,7 +7852,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+              updateToolbars && showCaption && !capTwoRow && !vertical);
+     BindSlot(win->capTabsRow2, win->tabsCtrl ? win->tabsCtrl->hwnd : nullptr, &dh,
+              updateToolbars && capTwoRow && capHasFileTabs);
+-    BindSlot(win->toolbarTopSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && !toolbarBottom);
++    BindSlot(win->toolbarTopSlot, splitTools ? win->hwndWorkspace : win->hwndToolbar, &dh,
++             updateToolbars && (splitTools || (showToolbar && !toolbarBottom)));
+     BindSlot(win->toolbarBottomSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && toolbarBottom);
+     BindSlot(win->sigBarSlot, hwndSigBar, &dh, showSigBar);
+     BindSlot(win->pageInfoBarSlot, hwndInfoBar, &dh, infoBarRow);
+@@ -7897,6 +7900,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     }
+ 
+     dh.End();
++    if (updateToolbars && win->hwndWorkspace) {
++        ShowWindow(win->hwndWorkspace, splitTools ? SW_SHOWNA : SW_HIDE);
++    }
+     SigBarSetVisible(win, showSigBar);
+     if (showSigBar) {
+         SigBarUpdate(win);
+@@ -14772,7 +14778,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+ static void PlaceChromeForCaption(MainWindow* win, bool shown) {
+     int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
+ 
+-    HWND tb = win->hwndToolbar;
++    HWND tb = win->hwndWorkspace && HwndIsVisible(win->hwndWorkspace) ? win->hwndWorkspace : win->hwndToolbar;
+     if (tb && !win->isToolbarOverlay) {
+         Rect r = ChildPosWithinParent(tb);
+         if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..6b9e5a7 100644
+index 567a088..7cc5113 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,7 @@
@@ -23,21 +92,7 @@ index 567a088..6b9e5a7 100644
  
  // https://docs.microsoft.com/en-us/windows/win32/controls/toolbar-control-reference
  
-@@ -154,6 +155,13 @@ VirtCtrl* ToolbarItemFromPoint(MainWindow* win, Point pt) {
-             return w;
-         }
-     }
-+    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() == Visibility::Visible) {
-+        for (VirtCtrl* w : tb->workspaceItems) {
-+            if (w->GetVisibility() == Visibility::Visible && w->BoundsInWindow().Contains(pt)) {
-+                return w;
-+            }
-+        }
-+    }
-     if (tb->pageTotal && tb->pageTotal->GetVisibility() == Visibility::Visible &&
-         tb->pageTotal->BoundsInWindow().Contains(pt)) {
-         return tb->pageTotal;
-@@ -337,6 +345,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
+@@ -337,6 +338,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
      ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
  }
  
@@ -48,7 +103,19 @@ index 567a088..6b9e5a7 100644
  // TODO: this is called too often
  // TODO: also set checked state instead of calling SetToolbarButtonCheckedState() all over
  void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
-@@ -444,7 +456,13 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -354,6 +359,11 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+         // by position, not by command availability.
+         if (setButtonsVisibility && cmdId != WarningMsgId && cmdId != 0) {
+             bool hide = !IsCmdAvailable(win, cmdId, ctx);
++            if (win->hwndWorkspace && ctx->isPdf && ctx->isDocLoaded && win->isToolbarVisible &&
++                str::IsEmptyOrWhiteSpace(gSettings->toolbarCustomLayout) &&
++                (cmdId == CmdOpenFile || cmdId == CmdPrint)) {
++                hide = true; // available in the pinned workspace
++            }
+             visibilityChanged |= SetToolbarButtonHiddenByIdx(win, i, hide);
+         }
+         if (!HasToolbarButtonContent(tb)) {
+@@ -444,7 +454,15 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
          }
      }
  
@@ -57,6 +124,8 @@ index 567a088..6b9e5a7 100644
 +    // CreateToolbar runs before registration. Posting a frame update then can
 +    // leave updatePending set with no recipient. Let the frame own the size.
 +    if (workspaceLayoutChanged && IsMainWindowValidAndNotClosing(win)) {
++        win->toolbarVirt->workspaceHost->Relayout();
++        win->toolbarVirt->workspaceHost->Invalidate(true);
 +        ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
 +    }
 +    if (visibilityChanged || annotVisibilityChanged || workspaceLayoutChanged) {
@@ -72,29 +141,7 @@ index 567a088..6b9e5a7 100644
          FindBarReposition(win);
      }
  
-@@ -559,6 +577,21 @@ static int ToolbarNaturalWidth(MainWindow* win) {
-         dx = tb->rowDy * 8;
-     }
-     dx += 2 * DpiScale(kToolbarRowPadX);
-+    // In overlay mode use the natural width of the visible workspace
-+    // buttons too. Wrap still handles windows narrower than this width.
-+    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() == Visibility::Visible) {
-+        int workspaceDx = 0;
-+        int visible = 0;
-+        for (int i = 0; i < tb->workspaceRow->LayoutChildCount(); i++) {
-+            ILayout* child = tb->workspaceRow->LayoutChildAt(i);
-+            if (child && child->GetVisibility() != Visibility::Collapse) {
-+                workspaceDx += child->MinIntrinsicWidth(tb->rowDy);
-+                visible++;
-+            }
-+        }
-+        workspaceDx += std::max(0, visible - 1) * tb->workspaceRow->colGap;
-+        dx = std::max(dx, workspaceDx + 2 * DpiScale(kToolbarRowPadX));
-+    }
-     // the Edit PDF row, when shown, can be wider than the buttons row (#6587)
-     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
-         dx = std::max(dx, tb->annotationRow->MinIntrinsicWidth(tb->rowDy));
-@@ -946,6 +979,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+@@ -946,6 +964,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
          ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, fg, TbBgColor());
          ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, dis, TbBgColor());
      }
@@ -102,7 +149,16 @@ index 567a088..6b9e5a7 100644
      if (tb->pageLabel) {
          tb->pageLabel->SetColor(kColText, TbTextColor());
      }
-@@ -2729,6 +2763,200 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -1707,7 +1726,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
+     Rect work = GetWorkAreaRect(anchor, nullptr);
+     int above = anchor.y - work.y;
+     int below = work.Bottom() - anchor.Bottom();
+-    bool up = ToolbarAtBottom() ? (above >= sz.dy || above >= below) : (below < sz.dy && above > below);
++    bool up = (ToolbarAtBottom() || (win->hwndWorkspace && HwndIsVisible(win->hwndWorkspace))) ? (above >= sz.dy || above >= below) : (below < sz.dy && above > below);
+     int x = anchor.x;
+     if (ev.centerOnButton) {
+         x = anchor.x + ((anchor.dx - sz.dx) / 2);
+@@ -2729,6 +2748,231 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -124,13 +180,17 @@ index 567a088..6b9e5a7 100644
 +        auto* px = IsEnabled() ? glyph : muted;
 +        if (!px) return;
 +        Rect r = ctx.bounds;
-+        int posX = isRtl ? r.Right() - DpiScale(7) - px->width : r.x + DpiScale(7);
++        int inset = DpiScale(compact ? 5 : 7);
++        int posX = isRtl ? r.Right() - inset - px->width : r.x + inset;
 +        ctx.gfx->DrawPixmap(px, {posX, r.y + (r.dy - px->height) / 2, px->width, px->height});
 +    }
 +};
 +
 +static const char* WorkspaceIcon(int cmd) {
 +    switch (cmd) {
++        case CmdToggleSidebar: return gIconSidebar;
++        case CmdOpenFile: return gIconFileOpen;
++        case CmdPrint: return gIconPrint;
 +        case CmdToggleBookmarks: return gIconSidebarBookmarks;
 +        case CmdToggleThumbnails: return gIconHomeThumbnails;
 +        case CmdToggleSplitView: return gIconSidebar;
@@ -159,6 +219,17 @@ index 567a088..6b9e5a7 100644
 +    ToolbarVirt* tb = win->toolbarVirt;
 +    if (!tb) {
 +        return;
++    }
++    for (auto* b : tb->workspaceShortcuts) {
++        ApplyToolbarItemColors(b);
++        Str svg(WorkspaceIcon(b->id));
++        int sz = DpiScale(16);
++        b->pixmap = GetCachedPixmapForSvg(svg, sz, sz, TbTextColor(), TbBgColor());
++        b->pixmapDisabled = GetCachedPixmapForSvg(svg, sz, sz, TbDisabledColor(), TbBgColor());
++    }
++    if (tb->workspaceHost) {
++        tb->workspaceHost->bgColor = TbBgColor();
++        tb->workspaceHost->Invalidate(true);
 +    }
 +    for (VirtCtrl* w : tb->workspaceItems) {
 +        ApplyToolbarItemColors(w);
@@ -200,6 +271,9 @@ index 567a088..6b9e5a7 100644
 +        }
 +    };
 +    setVisibility(tb->workspaceContainer, ctx->isDocLoaded && ctx->isPdf ? Visibility::Visible : Visibility::Collapse);
++    for (auto* b : tb->workspaceShortcuts) {
++        b->SetIsEnabled(WorkspaceActionEnabled(win, ctx, b->id));
++    }
 +    for (VirtCtrl* w : tb->workspaceItems) {
 +        int index = WorkspaceActionIndex(w->id);
 +        if (index < 0) {
@@ -238,8 +312,8 @@ index 567a088..6b9e5a7 100644
 +        win->workspaceMode = mode;
 +        UpdateWorkspaceToolbar(win, &ctx);
 +        RefreshWorkspaceColors(win);
-+        tb->host->Relayout();
-+        tb->host->Invalidate(true);
++        tb->workspaceHost->Relayout();
++        tb->workspaceHost->Invalidate(true);
 +        ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
 +        FindBarReposition(win);
 +        return;
@@ -264,9 +338,8 @@ index 567a088..6b9e5a7 100644
 +    auto* row = new Wrap();
 +    row->alignCross = CrossAxisAlign::CrossCenter;
 +    row->rtl = IsUIRtl();
-+    row->colGap = DpiScale(2);
++    row->colGap = DpiScale(1);
 +    row->rowGap = DpiScale(2);
-+    tb->workspaceRow = row;
 +    auto add = [&](int id, Str label, bool mode) {
 +        auto* b = new WorkspaceButton(label, tb->platformFont);
 +        b->id = id;
@@ -292,7 +365,21 @@ index 567a088..6b9e5a7 100644
 +        const auto& action = kWorkspaceActions[i];
 +        add(kWorkspaceActionId + i, WorkspaceLabel(action.label, action.labelRu), false);
 +    }
-+    tb->workspaceContainer = new Padding(row, Insets{DpiScale(2), padX, DpiScale(2), padX});
++    auto shortcut = [&](int cmd, Str tip) {
++        auto* b = new VirtIconButton();
++        int pad = DpiScale(6);
++        b->padding = {pad, pad, pad, pad};
++        b->id = cmd;
++        b->onClick = MkFunc1(OnToolbarButtonClicked, win);
++        b->SetTooltip(ToolbarTipTemp(cmd, tip, false));
++        VecAppend(tb->workspaceShortcuts, b);
++        row->AddChild(b);
++    };
++    row->AddChild(MakeToolbarSeparator(DpiScale(28)));
++    shortcut(CmdToggleSidebar, Tr("Toggle Sidebar"));
++    shortcut(CmdOpenFile, Tr("Open"));
++    shortcut(CmdPrint, Tr("Print"));
++    tb->workspaceContainer = new Padding(row, Insets{DpiScale(4), padX, DpiScale(4), padX});
 +    RefreshWorkspaceColors(win);
 +    // Defer document availability checks until the normal toolbar update,
 +    // after the host has installed the layout.
@@ -303,27 +390,36 @@ index 567a088..6b9e5a7 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +2969,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +2985,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
-+    tb->workspaceRow = nullptr;
++    VecReset(tb->workspaceShortcuts);
 +    tb->workspaceContainer = nullptr;
 +    VecReset(tb->workspaceItems);
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2901,6 +3132,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +2997,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+     win->chapterEdit = nullptr;
+ 
+     int cyPad = ToolbarCyPad();
+-    int iconPad = DpiScale(6);
++    int iconPad = DpiScale(tb->workspaceHost ? 4 : 6);
+     tb->rowDy = ToolbarRowDy(tb->iconSize);
+     Color fg = TbTextColor();
+     Color dis = TbDisabledColor();
+@@ -2901,6 +3148,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
-+    if (WorkspacePrototypeEnabled()) {
-+        root->AddChild(BuildWorkspaceRow(win, padX));
++    if (tb->workspaceHost) {
++        tb->workspaceHost->SetLayout(BuildWorkspaceRow(win, padX));
 +    }
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2937,7 +3171,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3187,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -332,7 +428,33 @@ index 567a088..6b9e5a7 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -3033,6 +3267,13 @@ void RebuildToolbarsForLayout() {
+@@ -2973,6 +3223,16 @@ void CreateToolbar(MainWindow* win) {
+     win->hwndToolbar = host->native;
+     host->SetFont(tb->platformFont);
+ 
++    if (WorkspacePrototypeEnabled()) {
++        args.className = WStrL(L"PDFKA_WORKSPACE");
++        args.visible = false;
++        tb->workspaceHost = VirtHost::Create(args);
++        if (tb->workspaceHost) {
++            win->hwndWorkspace = tb->workspaceHost->native;
++            tb->workspaceHost->SetFont(tb->platformFont);
++            tb->workspaceHost->onPaintBackground = MkFunc1(PaintToolbarBackground, win);
++        }
++    }
+     BuildToolbarLayout(win);
+ 
+     DocController* ctrl = win->ctrl;
+@@ -3008,6 +3268,8 @@ void DestroyToolbar(MainWindow* win) {
+     win->hwndToolbar = nullptr;
+     // the pending hide timer dies with the host
+     win->toolbarOverlayHidePending = false;
++    win->hwndWorkspace = nullptr;
++    delete tb->workspaceHost;
+     delete tb->host;
+     delete tb;
+ }
+@@ -3033,6 +3295,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -346,37 +468,56 @@ index 567a088..6b9e5a7 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3081,6 +3322,20 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
-     // the Padding around the buttons
-     int rowDx = std::max(dx - DpiScale(8), 1);
-     int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
+@@ -3071,6 +3340,30 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+     HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
+ }
+ 
++int PdfkaWorkspaceHeight(MainWindow* win, int dx) {
++    ToolbarVirt* tb = win->toolbarVirt;
++    if (!tb || !tb->workspaceHost || dx <= 0) return 0;
 +    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() != Visibility::Collapse) {
 +        // Keep the command names in tooltips even when the row is icon-only.
-+        bool compact = dx < DpiScale(920);
++        bool compact = dx < DpiScale(995);
 +        for (auto* w : tb->workspaceItems) {
 +            int idx = WorkspaceActionIndex(w->id);
 +            if (idx < 0) continue;
 +            auto* button = static_cast<WorkspaceButton*>(w);
++            int startPad = DpiScale(compact ? 23 : 28);
++            int endPad = DpiScale(compact ? 4 : 7);
++            button->textPadding.left = button->isRtl ? endPad : startPad;
++            button->textPadding.right = button->isRtl ? startPad : endPad;
 +            if (button->compact == compact) continue;
 +            button->compact = compact;
 +            const auto& action = kWorkspaceActions[idx];
 +            button->SetText(compact ? Str{} : WorkspaceLabel(action.label, action.labelRu));
 +        }
-+        dy += tb->workspaceContainer->MinIntrinsicHeight(dx);
++        return tb->workspaceContainer->MinIntrinsicHeight(dx);
 +    }
-     if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
-         dy += tb->rowDy;
-     }
++    return 0;
++}
++
+ // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
+ // the Edit PDF row when it's shown.
+ int ToolbarDyForWidth(MainWindow* win, int dx) {
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..78750ed 100644
+index 1d87d0b..67c32a2 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
-@@ -148,6 +148,10 @@ struct ToolbarVirt {
+@@ -24,6 +24,7 @@ struct ILayout;
+ struct Wrap;
+ 
+ void CreateToolbar(MainWindow*);
++int PdfkaWorkspaceHeight(MainWindow*, int width);
+ void ReCreateToolbar(MainWindow* win);
+ void DestroyToolbar(MainWindow* win);
+ void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
+@@ -148,6 +149,11 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
 +    // Workspace strip: non-owning pointers; root layout owns the controls.
-+    Wrap* workspaceRow = nullptr;
++    VirtHost* workspaceHost = nullptr;
++    Vec<VirtIconButton*> workspaceShortcuts;
 +    ILayout* workspaceContainer = nullptr;
 +    Vec<VirtCtrl*> workspaceItems;
      VirtText* pageLabel = nullptr;
@@ -473,3 +614,21 @@ index 0000000..5c9fdeb
 +    return actionIndex >= 0 && actionIndex < kWorkspaceActionCount &&
 +           kWorkspaceActions[actionIndex].mode == WorkspaceModeFromIndex(selectedMode);
 +}
+diff --git a/src/gui/win/TabsCtrl.cpp b/src/gui/win/TabsCtrl.cpp
+index 3cc086b..1a0f359 100644
+--- a/src/gui/win/TabsCtrl.cpp
++++ b/src/gui/win/TabsCtrl.cpp
+@@ -238,6 +238,13 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
+     }
+ 
+     gfx->FillRect(r, tabBgCol);
++    // Preserve the user/group colors and the drag geometry. Mark the active
++    // document on the opposite edge to the native group stripe.
++    if (IsSelected() && FindWindowExW(GetAncestor(hwnd, GA_ROOT), nullptr, L"PDFKA_WORKSPACE", nullptr)) {
++        int stripe = DpiScale(2);
++        Color accent = IsLightColor(tabBgCol) ? MkRgb(32, 94, 179) : MkRgb(117, 174, 255);
++        gfx->FillRect({r.x, r.y, r.dx, stripe}, accent);
++    }
+ 
+     bool isRtl = IsTabsRtl(hwnd);
+     PlatformFont* font = tabsCtrl->GetFont();
