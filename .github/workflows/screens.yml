@@ -71,6 +71,7 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public class Win {
+            [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,int flags);
             [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h,int cmd);
             [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
             [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int height,bool redraw);
@@ -96,7 +97,7 @@ jobs:
           }
           foreach ($mode in 1,2) {
             $env:SUMATRA_WORKSPACE_PROTOTYPE=if ($mode) {"1"} else {"0"}
-            $p=Start-Process .\bin\SumatraPDF.exe -ArgumentList '-for-testing -window-pos 1000x730@10x10 -lang ru -zoom fitpage Site-plan.pdf' -PassThru
+            $p=Start-Process .\bin\SumatraPDF.exe -ArgumentList '-window-pos 1000x730@10x10 -lang ru' -PassThru
             Start-Sleep -Seconds 4
             $p.Refresh()
             $h=$p.MainWindowHandle
@@ -107,17 +108,22 @@ jobs:
             Start-Sleep -Milliseconds 800
             [Win]::MoveWindow($h,0,0,1360,840,$true)
             Start-Sleep -Seconds 2
+            Save-PdfkaWindow $h "empty-$mode" 2
+            Start-Process .\bin\SumatraPDF.exe -ArgumentList '-reuse-instance -zoom fitpage Site-plan.pdf'
+            Start-Sleep -Seconds 3
+            $p.Refresh()
+            $h=$p.MainWindowHandle
             Save-PdfkaWindow $h "initial-$mode" 2
             Save-PdfkaWindow $h "standard-$mode" 0
             $bar=[Win]::FindWindowEx($h,0,'SUMATRA_VIRT_TOOLBAR',$null)
             if ($bar) {
-              if ($mode -eq 1) {
+              if ($false) {
                 [Win]::SendMessage($h,273,231,0)
                 Start-Sleep -Milliseconds 500
                 [Win]::SendMessage($h,273,231,0)
-              } else {
-                [Win]::MoveWindow($bar,0,35,1024,70,$true)
-                [Win]::SendMessage($h,5,0,((750*65536)+1024))
+              } elseif ($mode -eq 2) {
+                [Win]::SetWindowPos($bar,0,0,35,1024,70,64)
+                [Win]::ShowWindow($bar,5)
               }
               Start-Sleep -Seconds 1
               Save-PdfkaWindow $h "after-$mode" 2
