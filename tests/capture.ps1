@@ -156,3 +156,8 @@ foreach ($mode in 1,0) {
         }
     }
 }
+
+# Keep the UI smoke test and performance data in the same artifact.
+# Every launch has its own profile. No customer documents are used in CI.
+python tests/benchmark.py --exe dist/SumatraPDF.exe --output shots/performance.json
+if ($LASTEXITCODE -ne 0) { throw "Drawing benchmark failed ($LASTEXITCODE)" }
