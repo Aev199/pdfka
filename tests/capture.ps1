@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 public class Win {
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,[Out] int[] rect);
-  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr prev,string cls,string title);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr prev,string cls,IntPtr title);
   [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 }
@@ -34,12 +34,12 @@ foreach ($mode in 1,0) {
         $h = $p.MainWindowHandle
         if ($h -eq [IntPtr]::Zero) { throw "Missing frame, exit code $($p.ExitCode)" }
         Save-PdfkaWindow $h "open-$mode" 2
-        $bar = [Win]::FindWindowEx($h,0,'SUMATRA_VIRT_TOOLBAR',$null)
+        $bar = [Win]::FindWindowEx($h,0,'SUMATRA_VIRT_TOOLBAR',0)
         if ($bar -eq [IntPtr]::Zero) { throw 'No toolbar' }
         $r = [int[]]::new(4)
         [Win]::GetWindowRect($bar,$r)
         $r | Out-File "shots/bounds-$mode.txt"
-        $top = [Win]::FindWindowEx($h,0,'PDFKA_WORKSPACE',$null)
+        $top = [Win]::FindWindowEx($h,0,'PDFKA_WORKSPACE',0)
         if (!$mode -and ($top -ne [IntPtr]::Zero)) { throw 'Classic launcher created workspace' }
         if ($mode) {
             if ($top -eq [IntPtr]::Zero) { throw 'Missing workspace' }
@@ -62,21 +62,37 @@ foreach ($mode in 1,0) {
             Save-PdfkaWindow $h "maximized" 2
             [Win]::GetWindowRect($bar,$r)
             $r | Out-File "shots/max-bounds.txt"
+            $canvas = [Win]::FindWindowEx($h,0,'SUMATRA_PDF_CANVAS',0)
+            if ($canvas -eq [IntPtr]::Zero) { throw 'No PDF canvas' }
             # CmdMeasure from the pinned Commands.h. Reopen at the same size to catch stale slot bounds.
             foreach ($pass in 1,2) {
                 [Win]::SendMessage($h,273,560,0)
                 Start-Sleep -Milliseconds 900
                 Save-PdfkaWindow $h "measurement-$pass" 2
-                $dock = [Win]::FindWindowEx($h,0,$null,'Измерить')
+                $dock = [Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0)
                 if ($dock -eq [IntPtr]::Zero) { throw 'Missing measurement dock on maximized PDF' }
                 $panel = [int[]]::new(4)
                 [Win]::GetWindowRect($dock,$panel)
                 if ($panel[2] -le $panel[0] -or $panel[3] -le $panel[1] -or $panel[1] -lt $r[3]) {
                     throw "Unexpected measurement panel bounds: $panel"
                 }
+                $sheet = [int[]]::new(4)
+                [Win]::GetWindowRect($canvas,$sheet)
+                if ($sheet[2] -gt $panel[0]) { throw 'The measurement dock overlaps the canvas' }
+                if ($pass -eq 1) {
+                    $width = $sheet[2] - $sheet[0]
+                    $height = $sheet[3] - $sheet[1]
+                    foreach ($fraction in 0.34,0.62) {
+                        $pt = ([int]($height * 0.5) -shl 16) + [int]($width * $fraction)
+                        [Win]::SendMessage($canvas,513,1,$pt)
+                        [Win]::SendMessage($canvas,514,0,$pt)
+                    }
+                    Start-Sleep -Milliseconds 500
+                    Save-PdfkaWindow $h 'dimension' 2
+                }
                 [Win]::SendMessage($h,273,560,0)
                 Start-Sleep -Milliseconds 750
-                if ([Win]::FindWindowEx($h,0,$null,'Измерить') -ne [IntPtr]::Zero) { throw 'Measurement panel not closed' }
+                if ([Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0) -ne [IntPtr]::Zero) { throw 'Measurement panel not closed' }
             }
             [Win]::SendMessage($h,273,528,0)
             Start-Sleep -Seconds 1
