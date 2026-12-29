@@ -63,7 +63,9 @@ def connect(proc, name):
         try:
             return open('\\\\.\\pipe\\'+name, 'r+b', buffering=0)
         except OSError as e:
-            if e.winerror not in (2, 231):
+            # Python FileIO maps the CRT's ENOENT to FileNotFoundError
+            # without setting winerror when the server is still starting.
+            if not isinstance(e, FileNotFoundError) and getattr(e, 'winerror', None) not in (2, 231):
                 raise
             time.sleep(.005)
     raise TimeoutError(f'No test connection, exit={proc.poll()}')
