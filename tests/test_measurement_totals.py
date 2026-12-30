@@ -114,7 +114,7 @@ assert compiler, "C++ compiler required"
 with tempfile.TemporaryDirectory() as tmp:
     source=pathlib.Path(tmp)/'test.cpp'
     exe=pathlib.Path(tmp)/'test.exe'
-    source.write_text(fixture)
+    source.write_text(fixture, encoding='utf-8')
     subprocess.run([compiler,'-std=c++17',str(source),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 print('PASS: length, perimeter and area totals, scale changes, independent page scales, mixed-unit totals, display conversion and volume depth, excluded tools')
