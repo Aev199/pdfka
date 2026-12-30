@@ -649,7 +649,7 @@ index 5a7b9a4..5a84b47 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..bdd5790 100644
+index 567a088..c420535 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,11 @@
@@ -1343,7 +1343,19 @@ index 567a088..bdd5790 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3252,3 +3760,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3725,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+     // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
+     Point hitPt = pt;
+     UnmirrorRtl(hwnd, hitPt);
++    // The zoom slider is a separate layout child, outside the command array.
++    auto* slider = win->toolbarVirt ? win->toolbarVirt->pdfZoom : nullptr;
++    if (slider && slider->GetVisibility() == Visibility::Visible && slider->BoundsInWindow().Contains(hitPt)) {
++        return false;
++    }
+     VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
+     if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
+         return false;
+@@ -3252,3 +3765,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }

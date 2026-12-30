@@ -52,6 +52,20 @@ function Save-PdfkaWindow($handle,$name,$flags) {
   $bitmap.Dispose()
 }
 
+# Compare only the diagram interior and the percent label, excluding window focus and cursor effects.
+function Get-PixelSignature($name,$x0,$y0,$width,$height,$step) {
+    $image = [Drawing.Bitmap]::new("$pwd/shots/$name.png")
+    try {
+        $pixels = [Collections.Generic.List[int]]::new()
+        for ($y=$y0; $y -lt $y0+$height; $y+=$step) {
+            for ($x=$x0; $x -lt $x0+$width; $x+=$step) {
+                $pixels.Add($image.GetPixel($x,$y).ToArgb())
+            }
+        }
+        return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($pixels -join ',')))
+    } finally { $image.Dispose() }
+}
+
 foreach ($mode in 1,0) {
     $env:SUMATRA_WORKSPACE_PROTOTYPE="$mode"
     $p = Start-Process .\dist\SumatraPDF.exe -ArgumentList '-for-testing -lang ru -zoom fitpage Site-plan.pdf' -PassThru
@@ -201,6 +215,18 @@ foreach ($mode in 1,0) {
             [Win]::SendMessage($nav,514,0,$pt)
             Start-Sleep -Milliseconds 800
             Save-PdfkaWindow $h 'zoom-applied' 2
+            [Win]::GetWindowRect($h,$frame)
+            [Win]::GetWindowRect($nav,$bottom)
+            $docX = $sheet[0] - $frame[0] + 60
+            $docY = [int](($sheet[1]+$sheet[3])/2) - $frame[1] - 60
+            $labelX = $bottom[0] - $frame[0] + $x + 67
+            $labelY = $bottom[1] - $frame[1] + $y - 9
+            $states = 'navigation','zoom-preview','zoom-applied'
+            $docs = foreach ($state in $states) { Get-PixelSignature $state $docX $docY 280 120 4 }
+            $labels = foreach ($state in $states) { Get-PixelSignature $state $labelX $labelY 50 18 1 }
+            if ($labels[0] -ceq $labels[1]) { throw 'No percentage preview during drag' }
+            if ($docs[0] -cne $docs[1]) { throw 'Drawing changed before release' }
+            if ($docs[1] -ceq $docs[2]) { throw 'Zoom did not apply on release' }
         }
     } finally {
         if (!$p.HasExited) {
