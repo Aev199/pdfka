@@ -298,7 +298,7 @@ index 7dbfd82..a48e7e4 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..00b76a4 100644
+index a2a7c81..3bac984 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -319,7 +319,7 @@ index a2a7c81..00b76a4 100644
  // The Measure window: pick a tool, then click points on the page. Points are
  // kept in page coordinates, so zooming, scrolling or rotating between clicks
  // doesn't move them, and finished measurements stay on the page, labeled,
-@@ -46,12 +50,32 @@
+@@ -46,12 +50,47 @@
  // Clicks snap to the ends and corners of the page's vector lines.
  // Ctrl + click deletes a measurement.
  
@@ -343,6 +343,21 @@ index a2a7c81..00b76a4 100644
 +    bool isPdfkaDock = false;
      VirtButton* exportCsv = nullptr;
 +    VirtButton* copyResult = nullptr;
++    VirtButton* journalButton = nullptr;
++    VirtButton* goToSheet = nullptr;
++    VBox* parameters = nullptr;
++    VBox* journal = nullptr;
++    VirtText* totalLength = nullptr;
++    VirtText* totalPerimeter = nullptr;
++    VirtText* totalArea = nullptr;
++    VirtText* journalCount = nullptr;
++    VirtListBox* journalList = nullptr;
++    bool journalShown = false;
++    void RefreshJournal();
++    void ToggleJournal(VirtMouseEvent*);
++    void GoToSheet(VirtMouseEvent*);
++    void JournalSelection() { goToSheet->SetIsEnabled(journalList->GetCurrentSelection() >= 0); }
++    void JumpFromJournal(Point) { GoToSheet(nullptr); }
 +    void CopyResult(VirtMouseEvent*) {
 +        if (!copyResult || !copyResult->IsEnabled() || !HasPermission(Perm::CopySelection)) return;
 +        bool copied = CopyTextToClipboard(result->s);
@@ -352,7 +367,7 @@ index a2a7c81..00b76a4 100644
      void Export(VirtMouseEvent*) { SaveDataToFile(hwnd, StrL("measurements.csv"), MeasurementsCsvTemp(this)); }
      Edit* knownLength = nullptr;
      Edit* unitEdit = nullptr;
-@@ -65,8 +89,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+@@ -65,8 +104,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
@@ -363,7 +378,70 @@ index a2a7c81..00b76a4 100644
      void Update();
      void Calibrate(VirtMouseEvent* = nullptr);
      void Clear(VirtMouseEvent* = nullptr);
-@@ -132,6 +158,7 @@ void MeasurementToolbar::Update() {
+@@ -96,6 +137,62 @@ void MeasurementToolbar::SaveScale() {
+     ScheduleSaveSettings();
+ }
+ 
++void MeasurementToolbar::RefreshJournal() {
++    if (!journalShown || !journalList) return;
++    auto* model = new ListBoxModelStrings();
++    MeasurementTotals totals;
++    const char* types[] = {"Length", "Rectangular area", "Radius", "Guide line", "Calibrate",
++                           "Polygon area", "Perimeter", "Volume", "Count"};
++    // Newest first; selection maps directly to the corresponding record.
++    for (int i = len(done) - 1; i >= 0; --i) {
++        const auto& m = done[i];
++        AddMeasurementTotal(totals, m, scale);
++        double value = 0;
++        Str kind = Tr(types[(int)m.tool]);
++        bool numeric = MeasurementValue(m, scale, &value);
++        const char* suffix = m.tool == MeasureTool::Area || m.tool == MeasureTool::Polygon ? "\xC2\xB2" :
++                             m.tool == MeasureTool::Volume ? "\xC2\xB3" : "";
++        Str resultText = numeric ? (m.tool == MeasureTool::Count ? fmt("#%d", m.number) :
++                                    fmt("%.8g %s%s", value, unit, Str(suffix))) : kind;
++        model->strings.Append(fmt("%d  |  %s%s%s", m.pageNo, resultText,
++                                   numeric && m.tool != MeasureTool::Count ? StrL("  ·  ") : Str{},
++                                   numeric && m.tool != MeasureTool::Count ? kind : Str{}));
++    }
++    journalList->SetModel(model);
++    goToSheet->SetIsEnabled(false);
++    journalCount->SetText(fmt(Tr("Measurements: %d (all pages)").s, len(done)));
++    totalLength->SetText(fmt(Tr("Length total: %.8g %s").s, totals.length, unit));
++    totalPerimeter->SetText(fmt(Tr("Perimeter total: %.8g %s").s, totals.perimeter, unit));
++    totalArea->SetText(fmt(Tr("Area total: %.8g %s²").s, totals.area, unit));
++    HwndInvalidate(hwnd);
++}
++
++void MeasurementToolbar::GoToSheet(VirtMouseEvent*) {
++    int index = len(done) - 1 - journalList->GetCurrentSelection();
++    if (!win || !win->ctrl || index < 0 || index >= len(done)) return;
++    win->ctrl->GoToPage(done[index].pageNo, true);
++}
++
++void MeasurementToolbar::ToggleJournal(VirtMouseEvent*) {
++    journalShown = !journalShown;
++    journalButton->SetText(journalShown ? Tr("Parameters") : Tr("Measurement journal"));
++    parameters->SetVisibility(journalShown ? Visibility::Collapse : Visibility::Visible);
++    journal->SetVisibility(journalShown ? Visibility::Visible : Visibility::Collapse);
++    // These native child windows must be hidden explicitly when their layout is collapsed.
++    bool settings = !journalShown;
++    bool needsLength = tool == MeasureTool::Calibrate || tool == MeasureTool::Volume;
++    mode->SetIsVisible(settings);
++    preset->SetIsVisible(settings);
++    unitEdit->SetIsVisible(settings);
++    snap->SetIsVisible(settings);
++    knownLength->SetIsVisible(settings && needsLength);
++    lengthLabel->SetIsVisible(needsLength);
++    apply->SetIsVisible(tool == MeasureTool::Calibrate);
++    if (journalShown) RefreshJournal();
++    DoLayout();
++    HwndInvalidate(hwnd);
++}
++
+ void MeasurementToolbar::Update() {
+     apply->SetIsEnabled(tool == MeasureTool::Calibrate && haveCalib && Dist(calib.pts[0], calib.pts[1]) > 0);
+     PointF pts[kMaxMeasurePoints];
+@@ -132,30 +229,57 @@ void MeasurementToolbar::Update() {
          st = Tr("Click the end point on the same page.");
      }
      status->SetText(st);
@@ -371,7 +449,10 @@ index a2a7c81..00b76a4 100644
      exportCsv->SetIsEnabled(len(done) > 0);
      clear->SetIsEnabled(len(done) > 0 || haveCalib);
      resetScale->SetIsEnabled(scale != DefaultScale() || !str::Eq(unit, StrL("pt")));
-@@ -141,21 +168,45 @@ void MeasurementToolbar::Update() {
++    if (journalShown && !nPts) RefreshJournal();
+     HwndInvalidate(hwnd);
+     if (win) {
+         win->RedrawCanvas();
      }
  }
  
@@ -409,6 +490,7 @@ index a2a7c81..00b76a4 100644
      knownLength->SetIsEnabled(tool == MeasureTool::Calibrate || tool == MeasureTool::Volume);
      unitEdit->SetIsEnabled(tool == MeasureTool::Calibrate);
 +    if (isPdfkaDock) {
++        if (journalShown) ToggleJournal(nullptr);
 +        bool needsLength = tool == MeasureTool::Volume || tool == MeasureTool::Calibrate;
 +        lengthLabel->SetIsVisible(needsLength);
 +        knownLength->SetIsVisible(needsLength);
@@ -418,7 +500,7 @@ index a2a7c81..00b76a4 100644
      Update();
      if (win) {
          HwndSetFocus(win->hwndFrame);
-@@ -182,6 +233,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+@@ -182,6 +306,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
      }
      scale = (float)ratio;
      str::ReplaceWithCopy(&unit, units);
@@ -426,7 +508,7 @@ index a2a7c81..00b76a4 100644
      SaveScale();
      Update();
      HwndSetFocus(win->hwndFrame);
-@@ -200,6 +252,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
+@@ -200,6 +325,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
      scale = DefaultScale();
      str::ReplaceWithCopy(&unit, StrL("pt"));
      unitEdit->SetText(unit);
@@ -434,7 +516,7 @@ index a2a7c81..00b76a4 100644
      SaveScale();
      Update();
  }
-@@ -216,10 +269,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -216,10 +342,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -456,7 +538,7 @@ index a2a7c81..00b76a4 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,10 +296,31 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,10 +369,66 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -469,6 +551,9 @@ index a2a7c81..00b76a4 100644
 +        header->AddChild(heading, 1);
 +        copyResult = NewThemedButton(hwnd, Tr("Copy result"), font, false);
 +        copyResult->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::CopyResult>(this);
++        journalButton = NewThemedButton(hwnd, Tr("Measurement journal"), font, false);
++        journalButton->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ToggleJournal>(this);
++        header->AddChild(journalButton);
 +        header->AddChild(copyResult);
 +        box->AddChild(header);
 +        result = new PdfkaReadout(Str{}, PdfkaReadoutFont());
@@ -481,6 +566,38 @@ index a2a7c81..00b76a4 100644
 +        status->padding.bottom = DpiScale(8);
 +        box->AddChild(status);
 +    }
++    VBox* settingsBox = box;
++    if (dock) {
++        // A second view in the existing dock keeps the list out of the drawing.
++        parameters = new VBox();
++        parameters->alignCross = CrossAxisAlign::Stretch;
++        parameters->gap = DpiScale(8);
++        settingsBox = parameters;
++        box->AddChild(parameters);
++        journal = new VBox();
++        journal->alignCross = CrossAxisAlign::Stretch;
++        journal->gap = DpiScale(4);
++        journal->SetVisibility(Visibility::Collapse);
++        journalCount = NewVirtText({.font = font, .ellipsis = true});
++        totalLength = NewVirtText({.font = font, .ellipsis = true});
++        totalPerimeter = NewVirtText({.font = font, .ellipsis = true});
++        totalArea = NewVirtText({.font = font, .ellipsis = true});
++        for (auto* label : {journalCount, totalLength, totalPerimeter, totalArea}) journal->AddChild(label);
++        auto* note = NewVirtText({.s = Tr("Totals at the current scale"), .font = font, .ellipsis = true});
++        journal->AddChild(note);
++        journalList = new VirtListBox(IsUIRtl());
++        journalList->font = font;
++        journalList->idealSizeLines = 3;
++        journalList->itemDy = DpiScale(23);
++        journalList->SetModel(new ListBoxModelStrings());
++        journalList->onSelectionChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::JournalSelection>(this);
++        journalList->onDoubleClick = MkMethod1<MeasurementToolbar, Point, &MeasurementToolbar::JumpFromJournal>(this);
++        journal->AddChild(journalList, 1);
++        goToSheet = NewThemedButton(hwnd, Tr("Go to sheet"), font, false);
++        goToSheet->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::GoToSheet>(this);
++        journal->AddChild(goToSheet);
++        box->AddChild(journal, 1);
++    }
      auto* table = new Table();
      table->SetSize(4, 2);
      table->colGap = DpiScale(8);
@@ -489,18 +606,32 @@ index a2a7c81..00b76a4 100644
      const Str labels[] = {Tr("Tool:"), Tr("Known length:"), Tr("Units:"), Tr("Scale:")};
      for (int i = 0; i < dimofi(labels); i++) {
          auto* label = NewVirtText({.s = labels[i], .font = font, .isRtl = IsUIRtl()});
-@@ -300,19 +383,26 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -287,10 +478,10 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+     unitEdit->Create(editArgs);
+     table->SetCell(1, 1, knownLength).alignH = CrossAxisAlign::Stretch;
+     table->SetCell(2, 1, unitEdit).alignH = CrossAxisAlign::Stretch;
+-    box->AddChild(table);
++    settingsBox->AddChild(table);
+ 
+     snap = NewDlgCheckbox(hwnd, Tr("&Snap to lines in the drawing"), font, true);
+-    box->AddChild(snap);
++    settingsBox->AddChild(snap);
+ 
+     auto* buttons = new HBox();
+     buttons->gap = DpiScale(8);
+@@ -300,19 +491,26 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
 -    buttons->AddChild(apply);
 -    buttons->AddChild(clear);
 -    buttons->AddChild(resetScale);
-+    if (dock) box->AddChild(apply);
+-    box->AddChild(buttons);
++    if (dock) settingsBox->AddChild(apply);
 +    else buttons->AddChild(apply);
 +    buttons->AddChild(clear, dock ? 1 : 0);
 +    buttons->AddChild(resetScale, dock ? 1 : 0);
-     box->AddChild(buttons);
++    settingsBox->AddChild(buttons);
      exportCsv = NewThemedButton(hwnd, Tr("Export CSV..."), font, false);
      exportCsv->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Export>(this);
      box->AddChild(exportCsv);
@@ -524,7 +655,7 @@ index a2a7c81..00b76a4 100644
      LayoutSetRtl(layout, IsUIRtl());
  
      scale = DefaultScale();
-@@ -322,12 +412,36 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -322,12 +520,39 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      if (fs && isfinite(fs->measurementScale) && fs->measurementScale > 0 && len(fs->measurementUnit) > 0) {
          scale = fs->measurementScale;
          str::ReplaceWithCopy(&unit, fs->measurementUnit);
@@ -541,13 +672,16 @@ index a2a7c81..00b76a4 100644
      UpdateTheme();
 -    SetIsVisible(true);
 +    if (dock && GetPropW(win->hwndFrame, L"PDFka.Light")) {
-+        for (auto* b : {copyResult, apply, clear, resetScale, exportCsv, finish}) {
++        for (auto* b : {copyResult, journalButton, goToSheet, apply, clear, resetScale, exportCsv, finish}) {
 +            b->cornerRadius = DpiScale(4);
 +            b->SetColor(kColBtnBg, MkRgb(246, 249, 251));
 +            b->SetColor(kColBtnBgHover, MkRgb(221, 240, 239));
 +            b->SetColor(kColBtnBorder, MkRgb(210, 222, 229));
 +            b->SetColor(kColBtnText, MkRgb(28, 58, 74));
 +        }
++        journalList->SetColor(kColListBg, MkRgb(246, 249, 251));
++        journalList->SetColor(kColListSel, MkRgb(221, 240, 239));
++        journalList->SetColor(kColListSelFocused, MkRgb(202, 233, 230));
 +        status->SetColor(kColText, MkRgb(75, 96, 111));
 +        copyResult->SetColor(kColBtnBg, kColorTransparent);
 +        copyResult->SetColor(kColBtnBorder, kColorTransparent);
@@ -563,7 +697,7 @@ index a2a7c81..00b76a4 100644
      return true;
  }
  
-@@ -351,12 +465,35 @@ void ToggleMeasurement(MainWindow* win) {
+@@ -351,12 +576,35 @@ void ToggleMeasurement(MainWindow* win) {
      }
  }
  
@@ -1877,3 +2011,91 @@ index 3cc086b..357f71b 100644
              if (vroot) {
                  PaintVirtTree(vroot, hdc, clientRc, bgCol);
                  if (rowDy) {
+diff --git a/src/shared/MeasurementToolbarCommon.cpp b/src/shared/MeasurementToolbarCommon.cpp
+index c61192e..8fcec7c 100644
+--- a/src/shared/MeasurementToolbarCommon.cpp
++++ b/src/shared/MeasurementToolbarCommon.cpp
+@@ -260,6 +260,40 @@ void LoadMeasurements(MeasurementState* bar, FileState* fs, int pages) {
+     }
+ }
+ 
++// Finished measurements only, with geometry in page coordinates. Share the
++// numeric path between CSV and the measurement journal.
++bool MeasurementValue(const Measurement& m, double scale, double* value) {
++    const auto* p = m.pts;
++    if (m.tool == MeasureTool::Count) {
++        *value = 1;
++    } else if (IsPolygonTool(m.tool) && m.n >= 3) {
++        *value = PolygonValue(m.tool, p, m.n, scale, m.depth);
++    } else if (m.tool == MeasureTool::Length && m.n == 2) {
++        *value = Dist(p[0], p[1]) * scale;
++    } else if (m.tool == MeasureTool::Area && m.n == 2) {
++        *value = fabs(((double)p[1].x - p[0].x) * ((double)p[1].y - p[0].y)) * scale * scale;
++    } else if (m.tool == MeasureTool::Radius && m.n == 3) {
++        PointF center;
++        if (!Circle(p[0], p[1], p[2], &center, value)) return false;
++        *value *= scale;
++    } else {
++        return false;
++    }
++    return isfinite(*value);
++}
++
++void AddMeasurementTotal(MeasurementTotals& totals, const Measurement& m, double scale) {
++    double value = 0;
++    if (!MeasurementValue(m, scale, &value)) return;
++    switch (m.tool) {
++        case MeasureTool::Length: totals.length += value; break;
++        case MeasureTool::Perimeter: totals.perimeter += value; break;
++        case MeasureTool::Area:
++        case MeasureTool::Polygon: totals.area += value; break;
++        default: break;
++    }
++}
++
+ TempStr MeasurementsCsvTemp(MeasurementState* bar) {
+     str::Builder out;
+     out.Append(StrL("\xEF\xBB\xBFpage,type,value,unit,depth\r\n"));
+@@ -271,21 +305,10 @@ TempStr MeasurementsCsvTemp(MeasurementState* bar) {
+             out.Append(StrL("1,,\r\n"));
+             continue;
+         }
+-        auto* p = m.pts;
+         double v = 0;
+-        if (IsPolygonTool(m.tool))
+-            v = PolygonValue(m.tool, p, m.n, s, m.depth);
+-        else if (m.tool == MeasureTool::Length)
+-            v = Dist(p[0], p[1]) * s;
+-        else if (m.tool == MeasureTool::Area)
+-            v = fabs((double)(p[1].x - p[0].x) * (p[1].y - p[0].y)) * s * s;
+-        else {
+-            PointF center;
+-            if (m.tool == MeasureTool::Guide || !Circle(p[0], p[1], p[2], &center, &v)) {
+-                out.Append(StrL(",,\r\n"));
+-                continue;
+-            }
+-            v *= s;
++        if (!MeasurementValue(m, s, &v)) {
++            out.Append(StrL(",,\r\n"));
++            continue;
+         }
+         out.Append(fmt("%.9g,\"", v));
+         Str unit = bar->unit;
+diff --git a/src/shared/MeasurementToolbarCommon.h b/src/shared/MeasurementToolbarCommon.h
+index c404dd6..77e8c25 100644
+--- a/src/shared/MeasurementToolbarCommon.h
++++ b/src/shared/MeasurementToolbarCommon.h
+@@ -67,6 +67,13 @@ bool SetScalePreset(MeasurementState*, int index, double defaultScale);
+ void LoadMeasurements(MeasurementState*, FileState*, int pages);
+ void SaveMeasurements(MeasurementState*, FileState*);
+ bool AddMeasurementPoint(MeasurementState*, int pageNo, PointF p, double tolerance, Str depth);
++struct MeasurementTotals {
++    double length = 0;
++    double perimeter = 0;
++    double area = 0;
++};
++bool MeasurementValue(const Measurement&, double scale, double* value);
++void AddMeasurementTotal(MeasurementTotals&, const Measurement&, double scale);
+ TempStr MeasurementsCsvTemp(MeasurementState*);
+ int PointsNeeded(MeasureTool tool);
+ double Dist(PointF a, PointF b);

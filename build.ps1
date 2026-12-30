@@ -20,7 +20,7 @@ try {
     Invoke-PdfkaProcess git @('apply','--check',$patch)
     Invoke-PdfkaProcess git @('apply','--index',$patch)
     Invoke-PdfkaProcess git @('diff','--cached','--check')
-    $expected = @('src/Canvas.cpp','src/HomePage.cpp','src/MainWindow.h','src/MeasurementToolbar.cpp','src/PageThumbnails.cpp','src/SumatraPDF.cpp','src/Toolbar.cpp','src/Toolbar.h','src/WorkspaceToolbarModel.h','src/gui/win/TabsCtrl.cpp')
+    $expected = @('src/Canvas.cpp','src/HomePage.cpp','src/MainWindow.h','src/MeasurementToolbar.cpp','src/PageThumbnails.cpp','src/SumatraPDF.cpp','src/Toolbar.cpp','src/Toolbar.h','src/WorkspaceToolbarModel.h','src/gui/win/TabsCtrl.cpp','src/shared/MeasurementToolbarCommon.cpp','src/shared/MeasurementToolbarCommon.h')
     if (Compare-Object $expected @(git diff --cached --name-only)) { throw 'Unexpected patch scope' }
     New-Item -ItemType Directory -Path '.work' -Force | Out-Null
     Copy-Item -LiteralPath "$PSScriptRoot/locale/ru.txt" -Destination '.work/translations.txt'

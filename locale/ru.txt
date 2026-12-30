@@ -162,3 +162,19 @@ ru:Файл из временной папки
 ru:подробнее
 :Copy to a permanent folder
 ru:Скопировать в другую папку
+:Measurement journal
+ru:Журнал
+:Parameters
+ru:Параметры
+:Measurements: %d (all pages)
+ru:Замеров: %d (весь PDF)
+:Length total: %.8g %s
+ru:Длины: %.8g %s
+:Perimeter total: %.8g %s
+ru:Периметры: %.8g %s
+:Area total: %.8g %s²
+ru:Площади: %.8g %s²
+:Totals at the current scale
+ru:Итоги при текущем масштабе
+:Go to sheet
+ru:Перейти к листу

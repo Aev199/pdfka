@@ -25,7 +25,10 @@ jobs:
         shell: pwsh
         run: ./build.ps1
       - name: Check workspace commands
-        run: python tests/test_workspace_model.py upstream
+        run: |
+          python tests/test_workspace_model.py upstream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/test_measurement_totals.py upstream
       - name: Open PDF directly and capture native controls
         shell: pwsh
         run: |

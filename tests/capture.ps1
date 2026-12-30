@@ -152,6 +152,25 @@ foreach ($mode in 1,0) {
                         Save-PdfkaWindow $h 'copied' 2
                         if ((Get-Clipboard -Raw) -notmatch '\d+[.,]?\d* m') { throw 'Missing dimension in clipboard' }
                     }
+                    # Add another completed line and inspect the journal.
+                    foreach ($fraction in 0.46,0.75) {
+                        $pt = ([int]($height * 0.60) -shl 16) + [int]($width * $fraction)
+                        [Win]::SendMessage($canvas,513,1,$pt)
+                        [Win]::SendMessage($canvas,514,0,$pt)
+                    }
+                    $journalPoint = (26 -shl 16) + ($panel[2] - $panel[0] - 140)
+                    [Win]::SendMessage($dock,512,0,$journalPoint)
+                    [Win]::SendMessage($dock,513,1,$journalPoint)
+                    [Win]::SendMessage($dock,514,0,$journalPoint)
+                    Start-Sleep -Milliseconds 400
+                    Save-PdfkaWindow $h 'journal' 2
+                    $combo = [Win]::FindWindowEx($dock,0,'ComboBox',0)
+                    if ([Win]::IsWindowVisible($combo)) { throw 'Journal did not replace settings' }
+                    # Return to the parameters. The calibration tests below verify the controls.
+                    [Win]::SendMessage($dock,513,1,$journalPoint)
+                    [Win]::SendMessage($dock,514,0,$journalPoint)
+                    Start-Sleep -Milliseconds 400
+                    if (![Win]::IsWindowVisible($combo)) { throw 'Settings did not return from journal' }
                     if (![Win]::SelectTool($dock,4)) { throw 'Cannot select calibration' }
                     Start-Sleep -Milliseconds 400
                     Save-PdfkaWindow $h 'calibration' 2
