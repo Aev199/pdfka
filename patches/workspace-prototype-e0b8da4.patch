@@ -381,7 +381,7 @@ index 7dbfd82..a48e7e4 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..7b5110a 100644
+index a2a7c81..ae01555 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -1086,7 +1086,7 @@ index a2a7c81..7b5110a 100644
      bar->lastPt = p;
      Str depth = bar->knownLength->GetTextTemp();
      if (!AddMeasurementPoint(bar, pageNo, p, ScreenToPageDist(dm, pageNo, pt, DpiScale(kSnapPx)), depth)) {
-@@ -443,10 +823,25 @@ bool MeasurementOnMove(MainWindow* win, Point pt) {
+@@ -443,23 +823,75 @@ bool MeasurementOnMove(MainWindow* win, Point pt) {
          return false;
      }
      SetCursor(LoadCursorW(nullptr, IDC_CROSS));
@@ -1114,7 +1114,123 @@ index a2a7c81..7b5110a 100644
      }
      return true;
  }
-@@ -565,6 +960,33 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+ 
+ //--- drawing
+ 
+-static void DrawLabel(MeasurementToolbar* bar, Gfx* gfx, Str text, Point at) {
++// Keep the overlay readable without imposing unbounded work on dense drawings.
++struct MeasurementLabelLayout {
++    static constexpr int kMaxLabels = 256;
++    Rect occupied[kMaxLabels];
++    int count = 0;
++
++    bool Place(Rect& preferred, Rect bounds, int gap) {
++        if (count >= kMaxLabels || preferred.dx > bounds.dx || preferred.dy > bounds.dy ||
++            preferred.dx <= 0 || preferred.dy <= 0 || preferred.Intersect(bounds).IsEmpty()) return false;
++        constexpr int shifts[] = {0, -1, 1, -2, 2, -3, 3};
++        for (int shift : shifts) {
++            Rect candidate = preferred;
++            candidate.y += shift * (candidate.dy + gap);
++            candidate.x = std::max(bounds.x, std::min(candidate.x, bounds.Right() - candidate.dx));
++            candidate.y = std::max(bounds.y, std::min(candidate.y, bounds.Bottom() - candidate.dy));
++            Rect padded = candidate;
++            padded.Inflate(gap, gap);
++            bool free = true;
++            for (int i = 0; i < count; ++i) {
++                if (!padded.Intersect(occupied[i]).IsEmpty()) {
++                    free = false;
++                    break;
++                }
++            }
++            if (!free) continue;
++            occupied[count++] = candidate;
++            preferred = candidate;
++            return true;
++        }
++        return false;
++    }
++};
++
++static void DrawLabel(MeasurementToolbar* bar, Gfx* gfx, Str text, Point at,
++                      MeasurementLabelLayout& labels, Rect bounds, bool inProgress) {
+     if (len(text) == 0) {
+         return;
+     }
+     Size sz = gfx->MeasureText(text, bar->labelFont);
+     int pad = DpiScale(3);
+     Rect r{at.x - (sz.dx / 2) - pad, at.y - (sz.dy / 2) - pad, sz.dx + (2 * pad), sz.dy + (2 * pad)};
++    // The active measurement stays visible even if the available space is full.
++    // Completed measurements retain their geometry and full readouts in the journal.
++    if (!labels.Place(r, bounds, DpiScale(2)) && !inProgress) return;
+     gfx->FillRoundedRect(r, DpiScale(3), MkRgb(255, 255, 255), kColMeasure);
+     gfx->DrawText(text, r, gfxTextCenter | gfxTextVCenter, bar->labelFont, kColMeasure);
+ }
+@@ -471,7 +903,8 @@ static void DrawCross(DisplayModel* dm, Gfx* gfx, int pageNo, PointF p) {
+     gfx->DrawLineAA({s.x, s.y - c}, {s.x, s.y + c}, kColMeasure, 1.5f);
+ }
+ 
+-static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const Measurement& m, bool inProgress) {
++static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const Measurement& m, bool inProgress,
++                     MeasurementLabelLayout& labels, Rect bounds) {
+     PointF pts[kMaxMeasurePoints];
+     int n = MeasurementPoints(bar, m, inProgress, pts);
+     int pageNo = m.pageNo;
+@@ -483,7 +916,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+     if (m.tool == MeasureTool::Count && n) {
+         Point at = toScreen(pts[0]);
+         at.y -= DpiScale(14);
+-        DrawLabel(bar, gfx, MeasurementTextTemp(bar, m, n, pts), at);
++        DrawLabel(bar, gfx, MeasurementTextTemp(bar, m, n, pts), at, labels, bounds, inProgress);
+         return;
+     }
+     if (n < 2) {
+@@ -501,12 +934,25 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+             for (int i = 0; i < n; i++) {
+                 gfx->DrawLineAA(toScreen(pts[i]), toScreen(pts[(i + 1) % n]), kColMeasure, w);
+             }
+-            if (len(text)) DrawLabel(bar, gfx, text, Point{(a.x + b.x) / 2, (a.y + b.y) / 2 - DpiScale(14)});
++            if (len(text)) {
++                Point at{(a.x + b.x) / 2, (a.y + b.y) / 2 + DpiScale(14)};
++                if (m.tool != MeasureTool::Perimeter) {
++                    // Place area/volume within the contour when possible, away from edge lengths.
++                    double x = 0, y = 0;
++                    for (int i = 0; i < n; ++i) {
++                        Point p = toScreen(pts[i]);
++                        x += p.x;
++                        y += p.y;
++                    }
++                    at = {(int)(x / n), (int)(y / n)};
++                }
++                DrawLabel(bar, gfx, text, at, labels, bounds, inProgress);
++            }
+             break;
+         case MeasureTool::Length:
+         case MeasureTool::Calibrate:
+             gfx->DrawLineAA(a, b, kColMeasure, w);
+-            DrawLabel(bar, gfx, text, Point{(a.x + b.x) / 2, (a.y + b.y) / 2 - DpiScale(14)});
++            DrawLabel(bar, gfx, text, Point{(a.x + b.x) / 2, (a.y + b.y) / 2 - DpiScale(14)}, labels, bounds, inProgress);
+             break;
+         case MeasureTool::Area: {
+             Point c1 = toScreen(PointF(pts[1].x, pts[0].y));
+@@ -515,7 +961,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+             gfx->DrawLineAA(c1, b, kColMeasure, w);
+             gfx->DrawLineAA(b, c2, kColMeasure, w);
+             gfx->DrawLineAA(c2, a, kColMeasure, w);
+-            DrawLabel(bar, gfx, text, Point{(a.x + b.x) / 2, (a.y + b.y) / 2});
++            DrawLabel(bar, gfx, text, Point{(a.x + b.x) / 2, (a.y + b.y) / 2}, labels, bounds, inProgress);
+             break;
+         }
+         case MeasureTool::Radius: {
+@@ -544,7 +990,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+             Point mid = toScreen(pts[2]);
+             gfx->DrawLineAA(cs, mid, kColMeasure, 1.0f, 128);
+             DrawCross(dm, gfx, pageNo, c);
+-            DrawLabel(bar, gfx, text, Point{(cs.x + mid.x) / 2, (cs.y + mid.y) / 2});
++            DrawLabel(bar, gfx, text, Point{(cs.x + mid.x) / 2, (cs.y + mid.y) / 2}, labels, bounds, inProgress);
+             break;
+         }
+         case MeasureTool::Guide: {
+@@ -565,19 +1011,48 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
      }
  }
  
@@ -1148,7 +1264,23 @@ index a2a7c81..7b5110a 100644
  void PaintMeasurement(MainWindow* win, Gfx* gfx) {
      auto* bar = win->measurementToolbar;
      DisplayModel* dm = win->AsFixed();
-@@ -589,6 +1011,7 @@ void PaintMeasurement(MainWindow* win, Gfx* gfx) {
+     if (!bar || !dm) {
+         return;
+     }
++    MeasurementLabelLayout labels;
++    Rect viewport = HwndClientRect(win->hwndCanvas);
+     auto paint = [&](const Measurement& m, bool inProgress) {
+         if (!dm->PageVisible(m.pageNo)) {
+             return;
+         }
+         Rect page = dm->CvtToScreen(m.pageNo, dm->GetEngine()->PageMediabox(m.pageNo));
+         gfx->PushClip(page);
+-        PaintOne(bar, dm, gfx, m, inProgress);
++        PaintOne(bar, dm, gfx, m, inProgress, labels, page.Intersect(viewport));
+         gfx->PopClip();
+     };
+     for (const Measurement& m : bar->done) {
+@@ -589,6 +1064,7 @@ void PaintMeasurement(MainWindow* win, Gfx* gfx) {
      if (bar->nPts > 0) {
          paint(bar->cur, true);
      }
@@ -1156,7 +1288,7 @@ index a2a7c81..7b5110a 100644
  }
  
  //--- for tests
-@@ -612,6 +1035,10 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+@@ -612,6 +1088,10 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
              SendMessageW(win->hwndCanvas, WM_LBUTTONDOWN, MK_LBUTTON, lp);
              SendMessageW(win->hwndCanvas, WM_LBUTTONUP, 0, lp);
          }
@@ -1167,7 +1299,7 @@ index a2a7c81..7b5110a 100644
      } else if (str::Eq(action, StrL("csv"))) {
          return MeasurementsCsvTemp(bar);
      } else if (str::Eq(action, StrL("depth"))) {
-@@ -629,6 +1056,7 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+@@ -629,6 +1109,7 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
          bar->ResetScale();
      } else if (str::Eq(action, StrL("snap"))) {
          bar->snap->SetIsChecked(pageNo != 0);
@@ -1175,7 +1307,7 @@ index a2a7c81..7b5110a 100644
      } else if (!str::Eq(action, StrL("state"))) {
          MeasureTool tool = MeasureTool::Length;
          const char* names[] = {"length",  "area",      "radius", "guide", "calibrate",
-@@ -642,5 +1070,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+@@ -642,5 +1123,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
          bar->SetMode();
      }
  
@@ -2671,15 +2803,16 @@ index 4a03d55..414c368 100644
          case AnnotPlacementKind::PolyLine:
              return Tr(
 diff --git a/src/shared/Annotation.cpp b/src/shared/Annotation.cpp
-index d53c7ef..2234faa 100644
+index d53c7ef..f45c5d1 100644
 --- a/src/shared/Annotation.cpp
 +++ b/src/shared/Annotation.cpp
-@@ -2173,6 +2173,9 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
+@@ -2173,6 +2173,10 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
                      fz_point b = args->hasLineEnd ? fz_point{args->lineEnd.x, args->lineEnd.y}
                                                    : fz_point{pos.x + 100, pos.y + 50};
                      pdf_set_annot_line(ctx, annot, a, b);
 +                    if (args->arrowEnd) {
-+                        pdf_set_annot_line_ending_styles(ctx, annot, PDF_ANNOT_LE_NONE, PDF_ANNOT_LE_CLOSED_ARROW);
++                        // Use the existing DLL export; a new Line starts with no start tip.
++                        pdf_set_annot_line_end_style(ctx, annot, PDF_ANNOT_LE_CLOSED_ARROW);
 +                    }
                  } break;
                  case AnnotationType::Polygon:

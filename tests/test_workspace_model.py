@@ -18,6 +18,16 @@ compiler = shutil.which("g++") or shutil.which("clang++")
 if not compiler:
     raise SystemExit("Need g++ or clang++ (the core test is portable, including Linux).")
 
+# The application links against a DLL with explicit exports. Guard the
+# arrow preset's native API calls as well as the command ID model.
+exports = set((src / "libsumatrapdf.def").read_text(encoding="utf-8").split())
+annotation = (src / "shared/Annotation.cpp").read_text(encoding="utf-8")
+arrow = re.search(r"if \(args->arrowEnd\) \{(.*?)\}", annotation, re.S)
+assert arrow, "Missing native arrow creation"
+calls = re.findall(r"\b(pdf_[a-z_]+)\(", arrow.group(1))
+assert calls and all(call in exports for call in calls), f"Unexported MuPDF API: {calls}"
+assert "pdf_set_annot_line_end_style" in calls and "PDF_ANNOT_LE_CLOSED_ARROW" in arrow.group(1)
+
 test = r'''
 #include <cassert>
 #include <cstring>
