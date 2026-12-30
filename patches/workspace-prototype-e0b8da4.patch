@@ -371,7 +371,7 @@ index a2a7c81..33ca4af 100644
      bar->SetIsVisible(false);
      bar->ScheduleDelete();
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..442277b 100644
+index 5a7b9a4..5a84b47 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
 @@ -2885,6 +2885,8 @@ static void CreateFrameLayout(MainWindow* win) {
@@ -427,7 +427,7 @@ index 5a7b9a4..442277b 100644
 +    int chromeDy = captionHeight + (showTabsBar ? tabHeight : 0) + menuBarDy + rebarDy + workspaceDy + sigBarDy + infoBarDy;
 +    int contentDy = std::max(rc.dy - chromeDy, 0);
 +
-+    int railDx = splitTools && win->hwndPdfkaRail && !favAsTab ? PdfkaRailWidth(bodyDx, contentDy) : 0;
++    int railDx = splitTools && win->hwndPdfkaRail && !favAsTab ? PdfkaRailWidth(win, bodyDx, contentDy) : 0;
 +    bodyDx -= railDx;
      int sidebarDxApplied = 0;
      if (sidebarVisible) {
@@ -615,7 +615,7 @@ index 5a7b9a4..442277b 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..db6014c 100644
+index 567a088..e090ede 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,11 @@
@@ -721,7 +721,7 @@ index 567a088..db6014c 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2769,346 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2769,348 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -749,7 +749,9 @@ index 567a088..db6014c 100644
 +    MainWindow* ownerWin = nullptr;
 +    Pixmap* selectedGlyph = nullptr;
 +    bool light = false;
++    bool railSelected = false;
 +    bool SelectedTool() const {
++        if (id >= kWorkspaceRailId && id < kWorkspaceRailId + kWorkspaceRailCount) return railSelected;
 +        int idx = WorkspaceActionIndex(id);
 +        if (idx < 0) return false;
 +        auto& action = kWorkspaceActions[idx];
@@ -1068,7 +1070,7 @@ index 567a088..db6014c 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3121,10 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3123,10 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -1079,7 +1081,7 @@ index 567a088..db6014c 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3134,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3136,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -1088,7 +1090,7 @@ index 567a088..db6014c 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2854,6 +3238,20 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3240,20 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -1109,7 +1111,7 @@ index 567a088..db6014c 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3299,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3301,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -1119,7 +1121,7 @@ index 567a088..db6014c 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3315,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3317,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -1133,7 +1135,7 @@ index 567a088..db6014c 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3343,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3345,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -1142,7 +1144,7 @@ index 567a088..db6014c 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3379,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3381,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -1166,7 +1168,7 @@ index 567a088..db6014c 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3431,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3433,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -1178,7 +1180,7 @@ index 567a088..db6014c 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3461,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3463,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -1192,7 +1194,7 @@ index 567a088..db6014c 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3506,27 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3508,27 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -1220,7 +1222,7 @@ index 567a088..db6014c 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3536,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3538,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -1248,7 +1250,7 @@ index 567a088..db6014c 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3252,3 +3729,15 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3731,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -1261,11 +1263,27 @@ index 567a088..db6014c 100644
 +    return WorkspaceDockFits(width, height, PdfkaMeasurementWidth(), DpiScale(320), DpiScale(440));
 +}
 +
-+int PdfkaRailWidth(int width, int height) {
-+    return WorkspaceShowRail(width, height, DpiScale(730), DpiScale(310)) ? DpiScale(72) : 0;
++int PdfkaRailWidth(MainWindow* win, int width, int height) {
++    auto* tb = win->toolbarVirt;
++    if (!tb || !tb->railHost || !WorkspaceShowRail(width, height, DpiScale(730), DpiScale(310))) return 0;
++    bool compact = WorkspaceCompactRail(win->workspaceCompact, win->measurementDock != nullptr, height, DpiScale(360));
++    bool changed = false;
++    for (auto* w : tb->railItems) {
++        auto* b = static_cast<WorkspaceButton*>(w);
++        int cmd = kWorkspaceExtra[w->id - kWorkspaceRailId].command;
++        bool selected = false;
++        if (cmd == CmdToggleThumbnails || cmd == CmdToggleBookmarks || cmd == CmdToggleLayers) {
++            ToggleCmdState(win, nullptr, cmd, selected);
++        }
++        if (b->compact != compact || b->railSelected != selected) changed = true;
++        b->railSelected = selected;
++        b->compact = compact;
++    }
++    if (changed) tb->railHost->Invalidate(true);
++    return DpiScale(compact ? 40 : 72);
 +}
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..1401862 100644
+index 1d87d0b..1926cb3 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
 @@ -19,11 +19,16 @@ struct VirtText;
@@ -1281,7 +1299,7 @@ index 1d87d0b..1401862 100644
 +int PdfkaWorkspaceHeight(MainWindow*, int width);
 +bool PdfkaMeasurementFits(int width, int height);
 +int PdfkaMeasurementWidth();
-+int PdfkaRailWidth(int width, int height);
++int PdfkaRailWidth(MainWindow* win, int width, int height);
  void ReCreateToolbar(MainWindow* win);
  void DestroyToolbar(MainWindow* win);
  void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
@@ -1302,10 +1320,10 @@ index 1d87d0b..1401862 100644
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..67840f4
+index 0000000..cf06f36
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,95 @@
+@@ -0,0 +1,99 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -1375,6 +1393,10 @@ index 0000000..67840f4
 +
 +constexpr bool WorkspaceShowRail(int width, int height, int minWidth, int minHeight) {
 +    return width >= minWidth && height >= minHeight;
++}
++
++constexpr bool WorkspaceCompactRail(bool forced, bool measuring, int height, int namedHeight) {
++    return forced || measuring || height < namedHeight;
 +}
 +
 +// A fine range around normal reading sizes, with larger steps for plans.

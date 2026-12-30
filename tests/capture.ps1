@@ -84,6 +84,7 @@ foreach ($mode in 1,0) {
             if (![Win]::IsWindowVisible($rail)) { throw 'Missing PDF navigation rail' }
             $left = [int[]]::new(4)
             [Win]::GetWindowRect($rail,$left)
+            $namedWidth = $left[2] - $left[0]
             # CmdMeasure from the pinned Commands.h. Reopen at the same size to catch stale slot bounds.
             foreach ($pass in 1,2) {
                 [Win]::SendMessage($h,273,560,0)
@@ -98,6 +99,9 @@ foreach ($mode in 1,0) {
                 }
                 $sheet = [int[]]::new(4)
                 [Win]::GetWindowRect($canvas,$sheet)
+                [Win]::GetWindowRect($rail,$left)
+                $compactWidth = $left[2] - $left[0]
+                if ($compactWidth -le 0 -or $compactWidth -ge $namedWidth) { throw 'Rail did not shrink for measurement' }
                 if ($sheet[0] -lt $left[2]) { throw 'Rail obscures the document' }
                 if ($sheet[2] -gt $panel[0]) { throw 'The measurement dock overlaps the canvas' }
                 if ($pass -eq 1) {
@@ -139,6 +143,8 @@ foreach ($mode in 1,0) {
                 Start-Sleep -Milliseconds 750
                 if ([Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0) -ne [IntPtr]::Zero) { throw 'Measurement panel not closed' }
             }
+            [Win]::GetWindowRect($rail,$left)
+            if (($left[2] - $left[0]) -ne $namedWidth) { throw 'Rail did not restore labels' }
             # Open thumbnails through the first rail button.
             $railPoint = (22 -shl 16) + [int](($left[2] - $left[0]) / 2)
             [Win]::SendMessage($rail,512,0,$railPoint)

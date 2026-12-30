@@ -43,6 +43,10 @@ int main() {
     static_assert(!WorkspaceShowRail(729, 650, 730, 310));
     static_assert(!WorkspaceShowRail(1024, 309, 730, 310));
     static_assert(WorkspaceShowRail(730, 310, 730, 310));
+    static_assert(!WorkspaceCompactRail(false, false, 360, 360));
+    static_assert(WorkspaceCompactRail(false, false, 359, 360));
+    static_assert(WorkspaceCompactRail(false, true, 640, 360));
+    static_assert(WorkspaceCompactRail(true, false, 640, 360));
     for (int i = 0; i <= 120; ++i) {
         assert(WorkspaceZoomPosition(WorkspaceZoomPercent(i)) == i);
         if (i) assert(WorkspaceZoomPercent(i-1) < WorkspaceZoomPercent(i));
