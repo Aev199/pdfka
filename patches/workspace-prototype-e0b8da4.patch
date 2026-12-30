@@ -984,7 +984,7 @@ index 98cf20e..b8ec9e1 100644
  }
  
 diff --git a/src/Settings.cpp b/src/Settings.cpp
-index 1ba7ca6..71307ad 100644
+index 1ba7ca6..9e26d0b 100644
 --- a/src/Settings.cpp
 +++ b/src/Settings.cpp
 @@ -961,6 +961,7 @@ const FieldInfo gFileStateFields[] = {
@@ -1013,6 +1013,15 @@ index 1ba7ca6..71307ad 100644
      "modification time when hashed, to match SumatraPDF Web files\0calibrated measurement units per document "
      "coordinate; 0 uses points\0Number of times the file was opened, halved each week so recent opens count more when "
      "sorting by frequency.\0when this document was last closed; zero if never\0Last page read, or bm:<bookmark> for a "
+@@ -1045,7 +1046,7 @@ StructInfo gFileStateInfo = {
+     "0 uses the mode default (1 single page, 2 facing), 2 to 8 is an explicit column count (View / Columns)\0if true, "
+     "show as many pages side by side as fit in the window at the current zoom (View / Columns)",
+     false};
+-static_assert(dimof(gFileStateFields) == 47);
++static_assert(dimof(gFileStateFields) == 48);
+ 
+ static const FieldInfo gPointF_2_Fields[] = {
+     {offsetof(PointF, x), SettingType::Float, (intptr_t)"0"},
 diff --git a/src/Settings.h b/src/Settings.h
 index 84b39ae..38eb2ce 100644
 --- a/src/Settings.h
@@ -2285,7 +2294,7 @@ index 3cc086b..357f71b 100644
                  PaintVirtTree(vroot, hdc, clientRc, bgCol);
                  if (rowDy) {
 diff --git a/src/ng/Settings.cpp b/src/ng/Settings.cpp
-index ddfe8a9..6758c00 100644
+index ddfe8a9..3504583 100644
 --- a/src/ng/Settings.cpp
 +++ b/src/ng/Settings.cpp
 @@ -961,6 +961,7 @@ const FieldInfo gFileStateFields[] = {
@@ -2314,6 +2323,15 @@ index ddfe8a9..6758c00 100644
      "match SumatraPDF Web files\0calibrated measurement units per document coordinate; 0 uses points\0Number of times "
      "the file was opened, halved each week so recent opens count more when sorting by frequency.\0when this document "
      "was last closed; zero if never\0Last page read, or bm:<bookmark> for a location in a book with chapters.\0number "
+@@ -1045,7 +1046,7 @@ StructInfo gFileStateInfo = {
+     "page, 2 facing), 2 to 8 is an explicit column count (View / Columns)\0if true, show as many pages side by side as "
+     "fit in the window at the current zoom (View / Columns)",
+     false};
+-static_assert(dimof(gFileStateFields) == 47);
++static_assert(dimof(gFileStateFields) == 48);
+ 
+ static const FieldInfo gPointF_2_Fields[] = {
+     {offsetof(PointF, x), SettingType::Float, (intptr_t)"0"},
 diff --git a/src/ng/Settings.h b/src/ng/Settings.h
 index 877dadc..748dea1 100644
 --- a/src/ng/Settings.h

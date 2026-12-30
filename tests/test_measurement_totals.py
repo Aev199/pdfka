@@ -126,6 +126,7 @@ for directory in (src.parent, src.parent / "ng"):
     names = section(settings_cpp, 'StructInfo gFileStateInfo', '    "pages of this document')
     declared = int(re.search(r'gFileStateFields\[(\d+)\]', settings_h)[1])
     assert declared == fields.count('offsetof(FileState,')
+    assert declared == int(re.search(r'static_assert\(dimof\(gFileStateFields\) == (\d+)\)', settings_cpp)[1])
     assert declared == names.count(r'\0') + 1
     assert 'MeasurementPageScales' in names and 'measurementPageScales' in fields
 print('PASS: FileState settings schema counts and page-scale field')
