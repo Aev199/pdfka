@@ -2,7 +2,7 @@ name: PDFka Windows x64
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, feat/engineering-arrow]
     paths:
       - 'patches/**'
       - 'launch/**'
@@ -36,6 +36,13 @@ jobs:
         run: |
           node tests/plan.cjs
           ./tests/capture.ps1
+      - name: Verify native arrow independently of measurement capture
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/SumatraPDF.exe)) { throw 'Native Release x64 unavailable' }
+          New-Item -ItemType Directory -Force shots | Out-Null
+          node tests/plan.cjs
           python tests/test_arrow.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4

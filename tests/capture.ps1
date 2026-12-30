@@ -449,12 +449,19 @@ function Check-SnapMarker($canvas,$name,$x,$y) {
 function Read-SnapResult($dock) {
     $panel = [int[]]::new(4)
     [void][Win]::GetWindowRect($dock,$panel)
-    $copy = (26 -shl 16) + ($panel[2]-$panel[0]-52)
+    $copyX=$panel[2]-$panel[0]-52
+    $copy = (26 -shl 16) + $copyX
+    # A disabled or missed copy must never be mistaken for the previous result.
+    $sentinel="PDFKA-clipboard-$([Guid]::NewGuid())"
+    Set-Clipboard -Value $sentinel
+    [void][Win]::SetCursorPos(($panel[0]+$copyX),($panel[1]+26))
     [void][Win]::SendMessage($dock,512,0,$copy)
     [void][Win]::SendMessage($dock,513,1,$copy)
     [void][Win]::SendMessage($dock,514,0,$copy)
     Start-Sleep -Milliseconds 250
-    return (Get-Clipboard -Raw)
+    $value=Get-Clipboard -Raw
+    if ($value -eq $sentinel) { throw 'Measurement result was not copied (disabled or missed button)' }
+    return $value
 }
 try {
     Start-Sleep -Seconds 4
@@ -552,6 +559,7 @@ function Test-ReferencePolygon($canvas,$dock,$corners,$tool,$expected,$name) {
         Move-SnapCursor $canvas $point[0] $point[1] | Out-Null
         Click-SnapCursor $canvas $point[0] $point[1] | Out-Null
     }
+    Save-PdfkaWindow $h "$name-before-copy" 2 | Out-Null
     $actual=Read-SnapResult $dock
     if ($actual -notmatch '^([0-9.]+) pt') { throw "No numeric geometry result: $actual" }
     $value=[double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
@@ -580,7 +588,12 @@ try {
             [void][Win]::SendMessage($h,273,259,0)
             Start-Sleep -Milliseconds 900
         }
+        # Re-resolve both native handles after page navigation.
+        $dock=[Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0)
+        $canvas=[Win]::FindWindowEx($h,0,'SUMATRA_PDF_CANVAS',0)
+        if ($dock -eq [IntPtr]::Zero -or $canvas -eq [IntPtr]::Zero) { throw "Missing geometry controls on sheet $page" }
         $corners=Get-ReferenceCorners $canvas "geometry-sheet-$page"
+        Write-Host "Sheet $page corners: $($corners -join ',')"
         $expectedLength=if ($page -eq 1) { 400 } else { 200 }
         $expectedPerimeter=if ($page -eq 1) { 1120 } else { 1000 }
         $expectedArea=if ($page -eq 1) { 64000 } else { 60000 }
