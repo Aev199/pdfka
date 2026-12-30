@@ -193,3 +193,6 @@ ru:Знаков после запятой:
 ru:По калибровке
 :Invalid calibration or incompatible volume units.
 ru:Ошибка калибровки или единиц объёма.
+
+:Place arrow. Click the start, then the tip. **Shift** to constrain. **Esc** to cancel.
+ru:Стрелка: укажите начало, затем наконечник. **Shift** — ограничение угла. **Esc** — отмена.

@@ -56,7 +56,7 @@ int main() {
     std::set<int> commands;
     auto check = [&](const WorkspaceActionInfo& a) {
         assert(a.label[0] && a.labelRu[0]);
-        assert(a.command > CmdFirst && a.command <= CmdLast);
+        assert((a.command > CmdFirst && a.command <= CmdLast) || a.command == kWorkspaceArrowCommand);
         if (a.command == CmdMeasure) {
             assert(tools.insert(a.measureTool).second);
             commands.insert(a.command);
@@ -79,7 +79,10 @@ int main() {
         assert(commands.count(cmd));
     }
     for (const auto& a : kWorkspaceExtra) check(a);
-    assert(commands.size() == 34);
+    assert(commands.size() == 35);
+    assert(commands.count(kWorkspaceArrowCommand));
+    static_assert(WorkspaceBaseCommand(kWorkspaceArrowCommand) == CmdCreateAnnotLine);
+    static_assert(kWorkspaceArrowCommand < kWorkspaceActionId);
     int rail[] = {CmdToggleThumbnails, CmdToggleBookmarks, CmdToggleLayers, CmdFindAnnotation, CmdToggleSidebar};
     for (int i = 0; i < kWorkspaceRailCount; ++i) assert(kWorkspaceExtra[i].command == rail[i]);
     for (int cmd : {CmdMergePDF, CmdInsertPdfPages, CmdPdfExtractPages, CmdPdfReplacePages, CmdRotatePdfPageRight,
@@ -95,4 +98,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 34 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")
+print("PASS: 35 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")

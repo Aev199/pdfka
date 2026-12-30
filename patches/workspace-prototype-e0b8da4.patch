@@ -22,6 +22,42 @@ index 6c23307..e850185 100644
    field(
      "ContentSha1",
      Str,
+diff --git a/src/AnnotPlacement.cpp b/src/AnnotPlacement.cpp
+index 6eafb39..dec0f75 100644
+--- a/src/AnnotPlacement.cpp
++++ b/src/AnnotPlacement.cpp
+@@ -2,6 +2,7 @@
+    License: GPLv3 */
+ 
+ #include "base/Base.h"
++#include <cmath>
+ #include "base/Pixmap.h"
+ #include "base/GdiPlusUtil.h"
+ #include "base/GuessFileType.h"
+@@ -459,6 +460,23 @@ static void PaintLinePlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
+     Gdiplus::Color blue(255, 0, 80, 200);
+     Gdiplus::Pen pen(blue, (Gdiplus::REAL)std::max(DpiScale(2), 1));
+     gs.DrawLine(&pen, start.x, start.y, end.x, end.y);
++    if (GetCommandBoolArg(FindCustomCommand(p.cmdId), kCmdArgArrow, false)) {
++        // Preview the tip at the second click; the saved PDF appearance is MuPDF's.
++        double dx = end.x - start.x;
++        double dy = end.y - start.y;
++        double length = std::sqrt(dx * dx + dy * dy);
++        if (length > 1) {
++            double size = std::min(length * 0.6, (double)DpiScale(12));
++            double ux = dx / length, uy = dy / length;
++            Gdiplus::PointF head[] = {
++                {(float)end.x, (float)end.y},
++                {(float)(end.x - size * ux + size * 0.42 * uy), (float)(end.y - size * uy - size * 0.42 * ux)},
++                {(float)(end.x - size * ux - size * 0.42 * uy), (float)(end.y - size * uy + size * 0.42 * ux)},
++            };
++            Gdiplus::SolidBrush tip(blue);
++            gs.FillPolygon(&tip, head, 3);
++        }
++    }
+ 
+     int markerSize = std::max(DpiScale(6), 4);
+     int markerHalf = markerSize / 2;
 diff --git a/src/Canvas.cpp b/src/Canvas.cpp
 index e37f11b..6752c71 100644
 --- a/src/Canvas.cpp
@@ -1258,6 +1294,26 @@ index 84b39ae..38eb2ce 100644
  extern StructInfo gFileStateInfo;
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
+diff --git a/src/SumatraControl.cpp b/src/SumatraControl.cpp
+index 8b7cae2..6a0d240 100644
+--- a/src/SumatraControl.cpp
++++ b/src/SumatraControl.cpp
+@@ -482,6 +482,15 @@ static TempStr MarkupAnnotsResultTemp(Str action, int x, int y, int* exitCodeOut
+             Rect screen = dm->CvtToScreen(PageNo(a), r);
+             out.Append(fmt("type=%s page=%d rect=%g,%g,%g,%g screen=%d,%d,%d,%d\n", typeName, PageNo(a), r.x, r.y, r.dx,
+                            r.dy, screen.x, screen.y, screen.dx, screen.dy));
++            if (tp == AnnotationType::Line && str::Eq(action, StrL("line-styles"))) {
++                int startStyle = 0, endStyle = 0;
++                GetLineEndingStyles(a, &startStyle, &endStyle);
++                PointF start{}, end{};
++                if (GetLinePoints(a, start, end)) {
++                    out.Append(fmt("line styles=%d,%d points=%g,%g;%g,%g\n", startStyle, endStyle,
++                                   start.x, start.y, end.x, end.y));
++                }
++            }
+             // A closed polyline repeats its first vertex, so a test can tell an
+             // open path from one closed with Ctrl+click (issue #6119). On its
+             // own line: readers of the one above anchor at its end.
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
 index 5a7b9a4..fdb3b97 100644
 --- a/src/SumatraPDF.cpp
@@ -1546,7 +1602,7 @@ index 5a7b9a4..fdb3b97 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..c420535 100644
+index 567a088..89f0c92 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,11 @@
@@ -1702,7 +1758,7 @@ index 567a088..c420535 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2798,348 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2798,357 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -1737,7 +1793,9 @@ index 567a088..c420535 100644
 +        if (idx < 0) return false;
 +        auto& action = kWorkspaceActions[idx];
 +        int cmd = action.command;
-+        return (cmd == CmdMeasure && PdfkaActiveMeasure(ownerWin) == action.measureTool) ||
++        bool arrowActive = cmd == 0 && IsPlacingAnnotation(ownerWin) &&
++            GetCommandBoolArg(FindCustomCommand(ownerWin->annotPlacement.cmdId), kCmdArgArrow, false);
++        return arrowActive || (cmd == CmdMeasure && PdfkaActiveMeasure(ownerWin) == action.measureTool) ||
 +               (IsPlacingAnnotation(ownerWin) && ownerWin->annotPlacement.cmdId == cmd) ||
 +               (cmd == CmdToggleEditPDF && ownerWin->pdfAnnotationsToolbarEnabled);
 +    }
@@ -1855,6 +1913,7 @@ index 567a088..c420535 100644
 +}
 +
 +static bool WorkspaceActionEnabled(MainWindow* win, AppCommandCtx* ctx, int cmdId) {
++    cmdId = WorkspaceBaseCommand(cmdId);
 +    // Respect permissions, document type and existing tool/command gates.
 +    // Leave the action visible (but gray) when it cannot run.
 +    return ctx->isDocLoaded && ctx->isPdf && IsCmdAvailable(win, cmdId, ctx) && IsCmdEnabled(win, cmdId, ctx) &&
@@ -1899,6 +1958,12 @@ index 567a088..c420535 100644
 +        PdfkaPickMeasure(win, action.measureTool);
 +        return;
 +    }
++    if (cmd == kWorkspaceArrowCommand) {
++        // Resolve on use: custom commands can be rebuilt when settings change.
++        auto* arrow = CreateCommandFromDefinition(StrL("CmdCreateAnnotLine arrow"));
++        if (!arrow) return;
++        cmd = arrow->id;
++    }
 +    if (CommandUsesPlacementMode(cmd) || cmd == CmdAnnotationHighlightBrush || cmd == CmdToggleEditPDF) {
 +        CloseMeasurement(win);
 +        if (IsPlacingAnnotation(win) && win->annotPlacement.cmdId == cmd) {
@@ -1938,7 +2003,7 @@ index 567a088..c420535 100644
 +        if (!menu) return;
 +        for (const auto& item : kWorkspaceExtra) {
 +            if (item.command == CmdMergePDF || item.command == CmdZoomToSelection ||
-+                item.command == CmdCreateAnnotCircle || item.command == CmdToggleSplitView)
++                item.command == kWorkspaceArrowCommand || item.command == CmdToggleSplitView)
 +                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 +            UINT flags = WorkspaceActionEnabled(win, &ctx, item.command) ? MF_STRING : MF_GRAYED;
 +            AppendMenuW(menu, flags, item.command, ToWStrTemp(WorkspaceLabel(item.label, item.labelRu)).s);
@@ -2051,7 +2116,7 @@ index 567a088..c420535 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3152,10 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3161,10 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2062,7 +2127,7 @@ index 567a088..c420535 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3165,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3174,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2071,7 +2136,7 @@ index 567a088..c420535 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3253,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3262,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2080,7 +2145,7 @@ index 567a088..c420535 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3269,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3278,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2103,7 +2168,7 @@ index 567a088..c420535 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3332,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3341,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2113,7 +2178,7 @@ index 567a088..c420535 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3348,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3357,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2127,7 +2192,7 @@ index 567a088..c420535 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3376,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3385,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2136,7 +2201,7 @@ index 567a088..c420535 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3412,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3421,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2160,7 +2225,7 @@ index 567a088..c420535 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3464,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3473,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2172,7 +2237,7 @@ index 567a088..c420535 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3494,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3503,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2186,7 +2251,7 @@ index 567a088..c420535 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3539,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3548,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2212,7 +2277,7 @@ index 567a088..c420535 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3567,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3576,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2240,7 +2305,7 @@ index 567a088..c420535 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +3725,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3734,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2252,7 +2317,7 @@ index 567a088..c420535 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +3765,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3774,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2322,10 +2387,10 @@ index 1d87d0b..1926cb3 100644
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..819cbbe
+index 0000000..5668b6b
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,106 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -2360,6 +2425,12 @@ index 0000000..819cbbe
 +    {0, "More", "Ещё"},
 +};
 +
++// Reserved menu action (not an upstream command). Dispatches a native Line preset.
++constexpr int kWorkspaceArrowCommand = CmdLast + 23;
++constexpr int WorkspaceBaseCommand(int command) {
++    return command == kWorkspaceArrowCommand ? CmdCreateAnnotLine : command;
++}
++
 +// The first entries also appear on the side rail in wide windows.
 +constexpr int kWorkspaceRailCount = 5;
 +inline constexpr WorkspaceActionInfo kWorkspaceExtra[] = {
@@ -2372,6 +2443,7 @@ index 0000000..819cbbe
 +    {CmdSinglePageView, "Single page", "Одна страница"},
 +    {CmdFacingView, "Facing pages", "Две страницы"},
 +    {CmdToggleContinuousView, "Continuous view", "Непрерывно"},
++    {kWorkspaceArrowCommand, "Arrow", "Стрелка"},
 +    {CmdCreateAnnotCircle, "Ellipse", "Эллипс"},
 +    {CmdCreateAnnotInk, "Ink", "Карандаш"},
 +    {CmdToggleSplitView, "Split view", "Два вида"},
@@ -2584,6 +2656,70 @@ index 877dadc..748dea1 100644
  extern StructInfo gFileStateInfo;
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
+diff --git a/src/shared/AnnotPlacementCommon.cpp b/src/shared/AnnotPlacementCommon.cpp
+index 4a03d55..414c368 100644
+--- a/src/shared/AnnotPlacementCommon.cpp
++++ b/src/shared/AnnotPlacementCommon.cpp
+@@ -230,6 +230,9 @@ Str PlacementNotification(AnnotPlacementKind kind, bool circle, int cmdId) {
+         case AnnotPlacementKind::FreeText:
+             return Tr("Place free text annotation. **Esc** to cancel.");
+         case AnnotPlacementKind::Line:
++            if (GetCommandBoolArg(FindCustomCommand(cmdId), kCmdArgArrow, false)) {
++                return Tr("Place arrow. Click the start, then the tip. **Shift** to constrain. **Esc** to cancel.");
++            }
+             return Tr("Place line annotation. **Shift** to snap to multiples of 45 degrees. **Esc** to cancel.");
+         case AnnotPlacementKind::PolyLine:
+             return Tr(
+diff --git a/src/shared/Annotation.cpp b/src/shared/Annotation.cpp
+index d53c7ef..2234faa 100644
+--- a/src/shared/Annotation.cpp
++++ b/src/shared/Annotation.cpp
+@@ -2173,6 +2173,9 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
+                     fz_point b = args->hasLineEnd ? fz_point{args->lineEnd.x, args->lineEnd.y}
+                                                   : fz_point{pos.x + 100, pos.y + 50};
+                     pdf_set_annot_line(ctx, annot, a, b);
++                    if (args->arrowEnd) {
++                        pdf_set_annot_line_ending_styles(ctx, annot, PDF_ANNOT_LE_NONE, PDF_ANNOT_LE_CLOSED_ARROW);
++                    }
+                 } break;
+                 case AnnotationType::Polygon:
+                 case AnnotationType::PolyLine: {
+diff --git a/src/shared/Annotation.h b/src/shared/Annotation.h
+index 8c3fb18..fc33d42 100644
+--- a/src/shared/Annotation.h
++++ b/src/shared/Annotation.h
+@@ -120,6 +120,7 @@ struct AnnotCreateArgs {
+     Str content;
+     Pixmap* stampImage = nullptr;
+     bool hasLineEnd = false;
++    bool arrowEnd = false; // standard PDF line ending, not a flattened drawing
+     PointF lineEnd;
+     const Vec<PointF>* polyLinePoints = nullptr;
+     bool hasRect = false;
+diff --git a/src/shared/Commands.cpp b/src/shared/Commands.cpp
+index f5011b8..d156eac 100644
+--- a/src/shared/Commands.cpp
++++ b/src/shared/Commands.cpp
+@@ -566,6 +566,7 @@ static const ArgSpec argSpecs[] = {
+     {CmdCreateAnnotText, kCmdArgInteriorColor, CommandArg::Type::Color},
+     {CmdCreateAnnotText, kCmdArgFocusEdit, CommandArg::Type::Bool},
+     {CmdCreateAnnotText, kCmdArgFocusList, CommandArg::Type::Bool},
++    {CmdCreateAnnotText, kCmdArgArrow, CommandArg::Type::Bool},
+ 
+     // and CmdScrollDown, CmdScrollLeft, CmdScrollRight, CmdGoToNextPage, CmdGoToPrevPage
+     {CmdScrollUp, kCmdArgN, CommandArg::Type::Int}, // default
+diff --git a/src/shared/Commands.h b/src/shared/Commands.h
+index 177909e..e3ca72f 100644
+--- a/src/shared/Commands.h
++++ b/src/shared/Commands.h
+@@ -655,6 +655,7 @@ void GetCommandsWithOrigId(Vec<CustomCommand*>& commands, int origId);
+ #define kCmdArgSelectToolbar StrL("selecttoolbar")
+ #define kCmdArgFocusEdit StrL("focusedit")
+ #define kCmdArgFocusList StrL("focuslist")
++#define kCmdArgArrow StrL("arrow")
+ // optional bool to force a state on a toggle command instead of flipping it (#5067)
+ #define kCmdArgState StrL("state")
+ #define kCmdArgName StrL("name")
 diff --git a/src/shared/EngineAll.h b/src/shared/EngineAll.h
 index 28e65a8..e05dc2a 100644
 --- a/src/shared/EngineAll.h
@@ -3275,3 +3411,15 @@ index c404dd6..bc7be0b 100644
  bool EraseAt(MeasurementState* bar, DisplayModel* dm, int pageNo, Point pt);
 -TempStr MeasurementTestStateTemp(MeasurementState* bar);
 +TempStr MeasurementTestStateTemp(MeasurementState* bar, int activePage = 0);
+diff --git a/src/shared/SumatraPDFCommon.cpp b/src/shared/SumatraPDFCommon.cpp
+index 173e963..6854c03 100644
+--- a/src/shared/SumatraPDFCommon.cpp
++++ b/src/shared/SumatraPDFCommon.cpp
+@@ -1674,6 +1674,7 @@ TempStr DocURIToLocalManualUrlTemp(Str docURI) {
+ static void SetAnnotCreateArgsFromCommand(AnnotCreateArgs& args, CustomCommand* cmd) {
+     args.copyToClipboard = GetCommandBoolArg(cmd, kCmdArgCopyToClipboard, false);
+     args.setContentToSelection = GetCommandBoolArg(cmd, kCmdArgSetContent, false);
++    args.arrowEnd = args.annotType == AnnotationType::Line && GetCommandBoolArg(cmd, kCmdArgArrow, false);
+ 
+     auto* col = GetCommandArg(cmd, kCmdArgColor);
+     if (col && col->colorVal.parsedOk) {
