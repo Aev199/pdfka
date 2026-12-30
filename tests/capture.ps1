@@ -339,8 +339,12 @@ foreach ($scene in 'tabs','home') {
 # different preset scales, a shared display unit and three decimal places.
 $scaleProfile = Join-Path $sample 'scales'
 New-Item -Type Directory $scaleProfile | Out-Null
+# Unlike the other ad-hoc screenshots this isolated profile must save settings.
+# -for-testing explicitly disables all normal persistence.
+$settingsPath = Join-Path $scaleProfile 'SumatraPDF-settings.txt'
+"RestoreSession = false`nCheckForUpdates = false`nReuseInstance = false" | Set-Content $settingsPath -Encoding utf8
 foreach ($round in 1,2) {
-    $app = Start-Process .\dist\SumatraPDF.exe -ArgumentList "-for-testing -lang ru -appdata `"$scaleProfile`" -view `"single page`" -zoom fitpage Multi-scale.pdf" -PassThru
+    $app = Start-Process .\dist\SumatraPDF.exe -ArgumentList "-lang ru -appdata `"$scaleProfile`" -view `"single page`" -zoom fitpage Multi-scale.pdf" -PassThru
     try {
         Start-Sleep -Seconds 4
         $app.Refresh()
@@ -361,6 +365,7 @@ foreach ($round in 1,2) {
                 [Win]::SendMessage($h,273,259,0)
                 Start-Sleep -Milliseconds 700
             }
+            if ($round -eq 2) { Save-PdfkaWindow $h "restored-sheet-$page" 2 }
             $preset = if ($page -eq 1) { '1:500' } else { '1:100' }
             if (![Win]::CheckCombo($dock,'1:500',$preset,($round -eq 1))) { throw "Scale not retained on page $page, round $round" }
             if (![Win]::CheckCombo($dock,'mm','cm',($round -eq 1))) { throw 'Display units not retained' }
@@ -399,6 +404,13 @@ foreach ($round in 1,2) {
             $app.CloseMainWindow()
             if (!$app.WaitForExit(4000)) { $app.Kill(); throw 'Multi-sheet app did not close cleanly' }
         }
+    }
+    if ($round -eq 1) {
+        $saved = Get-Content $settingsPath -Raw
+        if ($saved -notmatch 'MeasurementPageScales = 3,2;1,[^;]+,m;2,[^;\r\n]+,m') {
+            throw 'Per-sheet scale settings were not serialized'
+        }
+        if ($saved -notmatch 'Measurements = 1,0,') { throw 'Measurements were not serialized' }
     }
 }
 Remove-Item -LiteralPath $sample -Recurse -Force
