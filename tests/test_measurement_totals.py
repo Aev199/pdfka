@@ -1,5 +1,6 @@
 """Compile the actual geometry routines with a small platform-neutral fixture."""
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -117,3 +118,14 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([compiler,'-std=c++17',str(source),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
 print('PASS: length, perimeter and area totals, scale changes, independent page scales, mixed-unit totals, display conversion and volume depth, excluded tools')
+
+for directory in (src.parent, src.parent / "ng"):
+    settings_h = (directory / "Settings.h").read_text(encoding="utf-8")
+    settings_cpp = (directory / "Settings.cpp").read_text(encoding="utf-8")
+    fields = section(settings_cpp, 'const FieldInfo gFileStateFields[] = {', 'StructInfo gFileStateInfo')
+    names = section(settings_cpp, 'StructInfo gFileStateInfo', '    "pages of this document')
+    declared = int(re.search(r'gFileStateFields\[(\d+)\]', settings_h)[1])
+    assert declared == fields.count('offsetof(FileState,')
+    assert declared == names.count(r'\0') + 1
+    assert 'MeasurementPageScales' in names and 'measurementPageScales' in fields
+print('PASS: FileState settings schema counts and page-scale field')

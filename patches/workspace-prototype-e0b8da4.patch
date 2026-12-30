@@ -1014,7 +1014,7 @@ index 1ba7ca6..71307ad 100644
      "coordinate; 0 uses points\0Number of times the file was opened, halved each week so recent opens count more when "
      "sorting by frequency.\0when this document was last closed; zero if never\0Last page read, or bm:<bookmark> for a "
 diff --git a/src/Settings.h b/src/Settings.h
-index 84b39ae..6529d11 100644
+index 84b39ae..38eb2ce 100644
 --- a/src/Settings.h
 +++ b/src/Settings.h
 @@ -325,6 +325,8 @@ struct FileState {
@@ -1026,6 +1026,15 @@ index 84b39ae..6529d11 100644
      // sha1 of the file's content, then its size and modification time when
      // hashed, to match SumatraPDF Web files
      Str contentSha1;
+@@ -1721,7 +1723,7 @@ struct FieldInfo;
+ struct StructInfo;
+ extern const StructInfo gFavoriteInfo;
+ extern const StructInfo gFileEBookUIInfo;
+-extern const FieldInfo gFileStateFields[47];
++extern const FieldInfo gFileStateFields[48];
+ extern StructInfo gFileStateInfo;
+ extern const StructInfo gTabStateInfo;
+ extern const StructInfo gSessionDataInfo;
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
 index 5a7b9a4..60ee76f 100644
 --- a/src/SumatraPDF.cpp
@@ -2275,6 +2284,58 @@ index 3cc086b..357f71b 100644
              if (vroot) {
                  PaintVirtTree(vroot, hdc, clientRc, bgCol);
                  if (rowDy) {
+diff --git a/src/ng/Settings.cpp b/src/ng/Settings.cpp
+index ddfe8a9..6758c00 100644
+--- a/src/ng/Settings.cpp
++++ b/src/ng/Settings.cpp
+@@ -961,6 +961,7 @@ const FieldInfo gFileStateFields[] = {
+     {offsetof(FileState, layerStates), SettingType::String, 0},
+     {offsetof(FileState, measurementUnit), SettingType::String, 0},
+     {offsetof(FileState, measurements), SettingType::String, 0},
++    {offsetof(FileState, measurementPageScales), SettingType::String, 0},
+     {offsetof(FileState, contentSha1), SettingType::String, 0, true},
+     {offsetof(FileState, measurementScale), SettingType::Float, (intptr_t)"0"},
+     {offsetof(FileState, openCount), SettingType::Int, 0},
+@@ -1001,7 +1002,7 @@ StructInfo gFileStateInfo = {
+     (u16)dimof(gFileStateFields),
+     gFileStateFields,
+     "Favorites\0EBookUI\0TocState\0FilePath\0DecryptionKey\0SidebarView\0DisplayMode\0Zoom\0BgCol\0TabCol\0LayerStates"
+-    "\0MeasurementUnit\0Measurements\0ContentSha1\0MeasurementScale\0OpenCount\0LastClosedTime\0PageNo\0PageCount\0Flat"
++    "\0MeasurementUnit\0Measurements\0MeasurementPageScales\0ContentSha1\0MeasurementScale\0OpenCount\0LastClosedTime\0PageNo\0PageCount\0Flat"
+     "PageNo\0Rotation\0Brightness\0Contrast\0WindowState\0SidebarDx\0SplitView\0ScrollPos\0WindowPos\0IsPinned\0IsMissi"
+     "ng\0UseDefaultState\0ShowToc\0DisplayR2L\0UniformPageWidth\0TrimEmptyMargins\0UserCrop\0FreePan\0FacingStepOne\0Mi"
+     "rror\0ReadingAutoScrollSpeed\0ReadColumns\0TrimTopBottom\0TrimHeadersFooters\0TrimTop\0TrimBottom\0Columns\0Automa"
+@@ -1015,7 +1016,7 @@ StructInfo gFileStateInfo = {
+     "125%.\0Background color around the pages of this document. Leave empty to use the usual canvas color.\0if given, "
+     "overrides the tab color for this document\0visibility of the PDF's layers (optional content groups), if changed: "
+     "1 (shown) or 0 (hidden) for each layer, in document order\0unit name for calibrated measurements\0finished "
+-    "measurements in page coordinates\0sha1 of the file's content, then its size and modification time when hashed, to "
++    "measurements in page coordinates\0PDFka page calibration and measurement display options\0sha1 of the file's content, then its size and modification time when hashed, to "
+     "match SumatraPDF Web files\0calibrated measurement units per document coordinate; 0 uses points\0Number of times "
+     "the file was opened, halved each week so recent opens count more when sorting by frequency.\0when this document "
+     "was last closed; zero if never\0Last page read, or bm:<bookmark> for a location in a book with chapters.\0number "
+diff --git a/src/ng/Settings.h b/src/ng/Settings.h
+index 877dadc..748dea1 100644
+--- a/src/ng/Settings.h
++++ b/src/ng/Settings.h
+@@ -325,6 +325,8 @@ struct FileState {
+     Str measurementUnit;
+     // finished measurements in page coordinates
+     Str measurements;
++    // PDFka page calibration and measurement display options
++    Str measurementPageScales;
+     // sha1 of the file's content, then its size and modification time when
+     // hashed, to match SumatraPDF Web files
+     Str contentSha1;
+@@ -1719,7 +1721,7 @@ struct FieldInfo;
+ struct StructInfo;
+ extern const StructInfo gFavoriteInfo;
+ extern const StructInfo gFileEBookUIInfo;
+-extern const FieldInfo gFileStateFields[47];
++extern const FieldInfo gFileStateFields[48];
+ extern StructInfo gFileStateInfo;
+ extern const StructInfo gTabStateInfo;
+ extern const StructInfo gSessionDataInfo;
 diff --git a/src/shared/MeasurementToolbarCommon.cpp b/src/shared/MeasurementToolbarCommon.cpp
 index c61192e..12c1dde 100644
 --- a/src/shared/MeasurementToolbarCommon.cpp
