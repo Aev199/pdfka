@@ -81,6 +81,154 @@ index e37f11b..4961fb5 100644
              OnMouseMiddleButtonUp(win, wp);
              return 0;
  
+diff --git a/src/HomePage.cpp b/src/HomePage.cpp
+index 9f01407..be95de0 100644
+--- a/src/HomePage.cpp
++++ b/src/HomePage.cpp
+@@ -194,6 +194,7 @@ static Kind kindSumatraLogo = "sumatraLogo";
+ // the brand: the five logo colors as stripes before the app name in the
+ // window's text color
+ struct SumatraLogo : VirtCtrl {
++    bool pdfka = false; // home only, keep the upstream About dialog
+     PlatformFont* font = nullptr; // not owned
+ 
+     SumatraLogo();
+@@ -215,13 +216,26 @@ static PlatformFont* HomeBrandFont() {
+ }
+ 
+ Size SumatraLogo::GetIdealSize() {
+-    Size sz = PlatformFontMeasureText(font, StrL(kAppName));
++    Size sz = PlatformFontMeasureText(font, pdfka ? StrL("PDFka") : StrL(kAppName));
+     sz.dx += HomeBrandStripesDx() + DpiScale(kHomeBrandGap);
+     sz.dy = std::max(sz.dy, DpiScale(kHomeBrandStripeDy));
+     return sz;
+ }
+ 
+ void SumatraLogo::Paint(VirtPaintCtx& ctx) {
++    if (pdfka) {
++        Rect nameBox = ctx.bounds;
++        int side = DpiScale(16);
++        Rect mark{nameBox.x, nameBox.y + (nameBox.dy - side) / 2, side, side};
++        ctx.gfx->FillRoundedRect(mark, DpiScale(3), MkRgb(0, 109, 105));
++        for (int i = 0; i < 3; ++i) {
++            ctx.gfx->FillRect({mark.x + DpiScale(4), mark.y + DpiScale(4 + 3 * i),
++                               DpiScale(i == 2 ? 5 : 8), DpiScale(1)}, kColWhite);
++        }
++        nameBox.SubLR(HomeBrandStripesDx() + DpiScale(kHomeBrandGap), 0);
++        ctx.gfx->DrawText(StrL("PDFka"), nameBox, gfxTextVCenter, font, MkRgb(25, 47, 61));
++        return;
++    }
+     static Color cols[] = {kCol1, kCol2, kCol3, kCol4, kCol5};
+     Size txtSize = PlatformFontMeasureText(font, StrL(kAppName));
+     Rect r = ctx.bounds;
+@@ -1052,6 +1066,8 @@ struct HomeChromeCtrl : VirtCtrl {
+     HomeViewIconCtrl* thumbView = nullptr;
+     HomeViewIconCtrl* listView = nullptr;
+     HomeOpenDocCtrl* openDoc = nullptr;
++    VirtButton* startButton = nullptr;
++    bool noMatches = false;
+     // chrome-less About dropdown under the logo; shown after the tooltip delay
+     VirtHost* aboutHover = nullptr;
+ 
+@@ -1571,6 +1587,7 @@ static void LayoutHomePage(HomePageLayout& l) {
+     int borderDy = searchEditDy + 2; // 1px border on each side
+ 
+     chrome->logo->font = HomeBrandFont();
++    chrome->logo->pdfka = GetPropW(win->hwndFrame, L"PDFka.Light") != nullptr;
+     Size logoRowSize = chrome->logoRow->GetIdealSize();
+ 
+     int hdrY = DpiScale(kHomeHeaderTopY);
+@@ -1644,7 +1661,7 @@ static void LayoutHomePage(HomePageLayout& l) {
+     PlatformFont* fontTip = HomePageFont(12);
+     HomeTipCtrl* tipCtrl = EnsureHomeChrome(l.win)->tip;
+     tipCtrl->SetTipLine(SelectedTipLine(), fontTip);
+-    VirtRichText* tip = tipCtrl->rich;
++    VirtRichText* tip = chrome->logo->pdfka ? nullptr : tipCtrl->rich;
+     if (tip) {
+         int tipPadding = DpiScale(8);
+         tipHeight = tip->MinIntrinsicHeight(hdrRow.rowDx) + (2 * tipPadding);
+@@ -2841,6 +2858,17 @@ static HomeChromeCtrl* EnsureHomeChrome(MainWindow* win) {
+     chrome->openDoc->onClick = MkFunc1(HomeOpenDocClicked, win);
+     chrome->AddChild(chrome->openDoc);
+ 
++    chrome->startButton = NewThemedButton(win->hwndCanvas, Tr("Open a document"), HomeBrandFont(), false);
++    auto* start = chrome->startButton;
++    start->visibility = Visibility::Collapse;
++    start->cornerRadius = DpiScale(7);
++    start->SetColor(kColBtnBg, MkRgb(0, 109, 105));
++    start->SetColor(kColBtnBgHover, MkRgb(0, 88, 85));
++    start->SetColor(kColBtnBorder, kColorTransparent);
++    start->SetColor(kColBtnText, kColWhite);
++    start->onClick = MkFunc1(HomeOpenDocClicked, win);
++    chrome->AddChild(start);
++
+     win->homeRoot->SetChild(chrome);
+     return chrome;
+ }
+@@ -2869,6 +2897,7 @@ static bool HomeMarqueeMessage(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp)
+             return false;
+         }
+         ILayout* hit = ElementFromPoint(win->homeRoot, pt, nullptr);
++        if (hit == HomeChrome(win)->startButton) return false;
+         if (entries->EntryForCtrl(hit ? hit->AsVirtCtrl() : nullptr)) {
+             return false;
+         }
+@@ -2982,6 +3011,21 @@ static void HomePageSyncChrome(HomePageLayout& l) {
+     chrome->SetBounds(l.rc);
+ 
+     chrome->tip->Sync(l.rcTip, l.rcTipText);
++    bool styled = GetPropW(win->hwndFrame, L"PDFka.Light") != nullptr;
++    chrome->logo->pdfka = styled;
++    auto* start = chrome->startButton;
++    auto area = l.rcThumbsArea;
++    bool empty = styled && len(l.thumbnails) == 0 && area.dx >= DpiScale(300) && area.dy >= DpiScale(240);
++    chrome->noMatches = empty && len(HomeSearchQueryTemp(win)) > 0;
++    bool welcome = empty && !chrome->noMatches;
++    start->visibility = welcome ? Visibility::Visible : Visibility::Collapse;
++    chrome->openDoc->visibility = welcome ? Visibility::Collapse : Visibility::Visible;
++    if (welcome) {
++        start->font = HomeBrandFont();
++        start->SetText(Tr("Open a document"));
++        int width = std::min(area.dx - DpiScale(32), std::max(DpiScale(202), start->GetIdealSize().dx + DpiScale(32)));
++        start->SetBounds({area.x + (area.dx - width) / 2, area.y + area.dy / 2 + DpiScale(36), width, DpiScale(42)});
++    }
+ 
+     chrome->searchBorder->visibility = l.rcSearchBorder.IsEmpty() ? Visibility::Collapse : Visibility::Visible;
+     chrome->searchBorder->SetBounds(l.rcSearchBorder);
+@@ -3063,7 +3107,32 @@ static void DrawHomePageLayout(HomePageLayout& l) {
+     Gfx* gfx = l.gfx;
+     auto* win = l.win;
+ 
+-    gfx->FillRect(l.rc, ThemeMainWindowBackgroundColor());
++    auto* home = HomeChrome(win);
++    bool welcome = home && home->startButton->GetVisibility() == Visibility::Visible;
++    gfx->FillRect(l.rc, welcome ? MkRgb(246, 249, 250) : ThemeMainWindowBackgroundColor());
++    if (welcome || (home && home->noMatches)) {
++        Rect area = l.rcThumbsArea;
++        int cx = area.x + area.dx / 2;
++        int cy = area.y + area.dy / 2;
++        if (welcome) {
++            // A folded sheet with a floor plan, drawn at the current DPI.
++            static const Str plan = StrL(R"(<svg xmlns="http://www.w3.org/2000/svg" width="96" height="80" viewBox="0 0 96 80" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
++              <path d="M15 16H5v57h73v-8" opacity=".35"/>
++              <path d="M15 6h59l16 16v43H15z" fill="white"/>
++              <path d="M74 6v16h16 M27 19h34v10h16v24H27z M43 19v16m0 9v9 M43 35h13m9 0h12 M27 42h9"/>
++            </svg>)");
++            int w = DpiScale(96), h = DpiScale(80);
++            auto* icon = GetCachedPixmapForSvg(plan, w, h, MkRgb(0, 109, 105));
++            if (icon) gfx->DrawPixmap(icon, {cx - w / 2, cy - DpiScale(111), w, h});
++        }
++        u32 flags = gfxTextCenter | gfxTextVCenter | gfxTextEllipsis;
++        Rect line{area.x + DpiScale(8), cy - DpiScale(24), area.dx - DpiScale(16), DpiScale(30)};
++        gfx->DrawText(welcome ? StrL("PDFka") : Tr("No matching files"), line, flags,
++                      GetUserGuiFont(kHomeBrandFont, DpiScale(23)), MkRgb(25, 47, 61));
++        line.y += DpiScale(26);
++        gfx->DrawText(welcome ? Tr("Drop a PDF here or press Ctrl+O") : Tr("Try a different file name"),
++                      line, flags, HomePageFont(14), MkRgb(75, 96, 111));
++    }
+ 
+     int nThumbs = len(l.thumbnails);
+     // keep the keyboard selection inside the (possibly filtered) list
 diff --git a/src/MainWindow.h b/src/MainWindow.h
 index 7dbfd82..a48e7e4 100644
 --- a/src/MainWindow.h
@@ -404,6 +552,43 @@ index a2a7c81..00b76a4 100644
      bar->win = nullptr;
      bar->SetIsVisible(false);
      bar->ScheduleDelete();
+diff --git a/src/PageThumbnails.cpp b/src/PageThumbnails.cpp
+index 98cf20e..b8ec9e1 100644
+--- a/src/PageThumbnails.cpp
++++ b/src/PageThumbnails.cpp
+@@ -381,6 +381,8 @@ Rect PageThumbnailsCtrl::PageRect(int pageNo) {
+ }
+ 
+ void PageThumbnailsCtrl::DrawRow(DrawItemEvent* ev) {
++    bool styled = host == ThumbnailsHost::Sidebar && win && GetPropW(win->hwndFrame, L"PDFka.Light");
++    Color accent = MkRgb(0, 109, 105);
+     int gridDx = (cols * thumbDx) + ((cols - 1) * gap);
+     int left = ev->itemRect.x + std::max(0, (ev->itemRect.dx - gridDx) / 2);
+     int firstPage = (ev->itemIndex * cols) + 1;
+@@ -403,7 +405,9 @@ void PageThumbnailsCtrl::DrawRow(DrawItemEvent* ev) {
+             ev->gfx->DrawPixmap(thumbnail, target);
+         }
+ 
+-        if (isCurrent) {
++        if (styled) {
++            ev->gfx->DrawRect(pageRect, isCurrent ? accent : MkRgb(207, 218, 225), DpiScaleByDpi(dpi, isCurrent ? 2 : 1));
++        } else if (isCurrent) {
+             ev->gfx->DrawRect(pageRect, kCurrentPageColor, 3);
+         }
+ 
+@@ -427,8 +431,10 @@ void PageThumbnailsCtrl::DrawRow(DrawItemEvent* ev) {
+         }
+         Rect box{boxX, boxY, boxDx, boxDy};
+         // a pill: half the height rounds the short sides into semicircles
+-        ev->gfx->FillRoundedRect(box, boxDy / 2, ThemeWindowBackgroundColor());
+-        ev->gfx->DrawText(label, box, gfxTextCenter | gfxTextVCenter, font, ThemeWindowTextColor());
++        Color bg = styled ? (isCurrent ? accent : MkRgb(234, 241, 244)) : ThemeWindowBackgroundColor();
++        Color fg = styled && isCurrent ? kColWhite : ThemeWindowTextColor();
++        ev->gfx->FillRoundedRect(box, boxDy / 2, bg);
++        ev->gfx->DrawText(label, box, gfxTextCenter | gfxTextVCenter, font, fg);
+     }
+ }
+ 
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
 index 5a7b9a4..5a84b47 100644
 --- a/src/SumatraPDF.cpp
@@ -1529,7 +1714,7 @@ index 0000000..819cbbe
 +    return width >= panelWidth + minCanvas && height >= minHeight;
 +}
 diff --git a/src/gui/win/TabsCtrl.cpp b/src/gui/win/TabsCtrl.cpp
-index 3cc086b..d97e1d9 100644
+index 3cc086b..357f71b 100644
 --- a/src/gui/win/TabsCtrl.cpp
 +++ b/src/gui/win/TabsCtrl.cpp
 @@ -127,6 +127,12 @@ bool TabCtrl::IsUnderMouse() {
@@ -1545,7 +1730,7 @@ index 3cc086b..d97e1d9 100644
  Color TabCtrl::BgColor() {
      Color selected = GetColor(kColTabBg);
      Color inactive = GetColor(kColTabInactiveBg);
-@@ -228,16 +234,32 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
+@@ -228,16 +234,33 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
      Gfx* gfx = ctx.gfx;
      HWND hwnd = GetHwnd();
      Rect r = ctx.bounds;
@@ -1571,15 +1756,36 @@ index 3cc086b..d97e1d9 100644
 +        face.dy -= DpiScale(2);
 +        gfx->FillRoundedRect(face, DpiScale(5), tabBgCol, kColorTransparent);
 +        gfx->FillRect({face.x, face.Bottom() - DpiScale(6), face.dx, DpiScale(6)}, tabBgCol);
-+        gfx->FillRect({face.x + DpiScale(6), face.y, std::max(0, face.dx - DpiScale(12)), DpiScale(2)},
-+                      MkRgb(0, 150, 139));
++        if (face.dx > DpiScale(14)) {
++            gfx->FillRect({face.x + DpiScale(7), face.y, face.dx - DpiScale(14), DpiScale(2)}, MkRgb(0, 150, 139));
++        }
 +    } else {
 +        gfx->FillRect(r, tabBgCol);
 +    }
  
      bool isRtl = IsTabsRtl(hwnd);
      PlatformFont* font = tabsCtrl->GetFont();
-@@ -392,12 +414,13 @@ Size TabsPlusBtn::GetIdealSize() {
+@@ -317,6 +340,19 @@ void TabCtrl::Paint(VirtPaintCtx& ctx) {
+     if (showDot) {
+         rFile.SubLR(isRtl ? dotRoom : 0, isRtl ? 0 : dotRoom);
+     }
++    if (styled && !ti->fitToLabel && !ti->isPinned && !tabsCtrl->rowDy && rFile.dx >= DpiScale(114)) {
++        // Keep title, dirty indicator and page number clear of the document glyph.
++        int w = DpiScale(11), h = DpiScale(14);
++        int x = isRtl ? rFile.Right() - w : rFile.x;
++        int y = rFile.y + (rFile.dy - h) / 2;
++        Color ink = IsSelected() ? MkRgb(0, 109, 105) : MkRgb(172, 201, 211);
++        gfx->DrawRect({x, y, w, h}, ink, DpiScale(1));
++        for (int i = 0; i < 2; ++i) {
++            gfx->FillRect({x + DpiScale(3), y + DpiScale(4 + i * 3), DpiScale(5), DpiScale(1)}, ink);
++        }
++        int room = DpiScale(18);
++        rFile.SubLR(isRtl ? 0 : room, isRtl ? room : 0);
++    }
+     gfx->DrawText(ti->text, rFile, fmt, font, textColor);
+     if (pageDx > 0) {
+         Color pageCol = AccentColor(textColor, 40);
+@@ -392,12 +428,13 @@ Size TabsPlusBtn::GetIdealSize() {
  void TabsPlusBtn::Paint(VirtPaintCtx& ctx) {
      Gfx* gfx = ctx.gfx;
      Rect r = ctx.bounds;
@@ -1596,7 +1802,7 @@ index 3cc086b..d97e1d9 100644
      int cx = r.x + (r.dx / 2);
      int cy = r.y + (r.dy / 2);
      int arm = r.dy / 5;
-@@ -1425,7 +1448,7 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
+@@ -1425,7 +1462,7 @@ LRESULT TabsCtrl::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
              if (clientRc.IsEmpty()) {
                  return 0;
              }

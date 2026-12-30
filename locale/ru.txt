@@ -140,3 +140,19 @@ ru:Копировать
 ru:Результат скопирован
 :Cannot copy result
 ru:Не удалось скопировать результат
+:Open...
+ru:Открыть…
+:Search %d files (Ctrl + F)
+ru:Поиск по файлам (%d) · Ctrl+F
+:Drop a PDF here or press Ctrl+O
+ru:Перетащите сюда PDF или нажмите Ctrl+O
+:No matching files
+ru:Файлы не найдены
+:Try a different file name
+ru:Попробуйте другое имя файла
+:Show as thumbnails
+ru:Миниатюры
+:Show as list
+ru:Список
+:Zoom: %s
+ru:Масштаб: %s

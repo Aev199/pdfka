@@ -3,6 +3,8 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public class Win {
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+  [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr h);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,[Out] int[] rect);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr prev,string cls,IntPtr title);
@@ -235,6 +237,54 @@ foreach ($mode in 1,0) {
         }
     }
 }
+
+# Fresh profiles avoid opening or recording the operator's own history.
+$env:SUMATRA_WORKSPACE_PROTOTYPE='1'
+$sample = Join-Path $env:TEMP ("pdfka-ui-" + [guid]::NewGuid())
+New-Item -Type Directory $sample | Out-Null
+Copy-Item Site-plan.pdf "$sample/Utilities.pdf"
+foreach ($scene in 'tabs','home') {
+    $profile = Join-Path $sample $scene
+    New-Item -Type Directory $profile | Out-Null
+    $argsUI = "-for-testing -lang ru -appdata `"$profile`""
+    if ($scene -eq 'tabs') { $argsUI += " -zoom fitpage Site-plan.pdf `"$sample/Utilities.pdf`"" }
+    $app = Start-Process .\dist\SumatraPDF.exe -ArgumentList $argsUI -PassThru
+    try {
+        Start-Sleep -Seconds 4
+        $app.Refresh()
+        $frameH = $app.MainWindowHandle
+        if ($frameH -eq [IntPtr]::Zero) { throw "No $scene frame" }
+        Save-PdfkaWindow $frameH "$scene-small" 2
+        [Win]::SendMessage($frameH,274,61488,0)
+        Start-Sleep -Seconds 1
+        Save-PdfkaWindow $frameH $scene 2
+        if ($scene -eq 'home') {
+            $view = [Win]::FindWindowEx($frameH,0,'SUMATRA_PDF_CANVAS',0)
+            Save-PdfkaWindow $view 'home-view' 2
+            $bmp = [Drawing.Bitmap]::new("$pwd/shots/home-view.png")
+            try {
+                $x = [int]($bmp.Width/2) - 88
+                $y = [int]($bmp.Height/2)
+                while ($y -lt $bmp.Height -and ($bmp.GetPixel($x,$y).ToArgb() -band 0xffffff) -ne 0x006d69) { $y++ }
+                if ($y -ge $bmp.Height) { throw 'No open document button' }
+                $pt = (($y+15) -shl 16) + [int]($bmp.Width/2)
+            } finally { $bmp.Dispose() }
+            [Win]::PostMessage($view,513,1,$pt)
+            [Win]::PostMessage($view,514,0,$pt)
+            Start-Sleep -Seconds 2
+            $dialog = [Win]::GetLastActivePopup($frameH)
+            if ($dialog -eq $frameH -or ![Win]::IsWindowVisible($dialog)) { throw 'Home click did not open dialog' }
+            [Win]::PostMessage($dialog,16,0,0)
+            Start-Sleep -Milliseconds 500
+        }
+    } finally {
+        if (!$app.HasExited) {
+            [Win]::PostMessage($app.MainWindowHandle,16,0,0)
+            if (!$app.WaitForExit(3000)) { $app.Kill() }
+        }
+    }
+}
+Remove-Item -LiteralPath $sample -Recurse -Force
 
 # Keep the UI smoke test and performance data in the same artifact.
 # Every launch has its own profile. No customer documents are used in CI.
