@@ -158,6 +158,7 @@ foreach ($mode in 1,0) {
                         [Win]::SendMessage($canvas,513,1,$pt)
                         [Win]::SendMessage($canvas,514,0,$pt)
                     }
+                    Save-PdfkaWindow $h "before-journal" 2
                     $journalPoint = (26 -shl 16) + ($panel[2] - $panel[0] - 140)
                     [Win]::SendMessage($dock,512,0,$journalPoint)
                     [Win]::SendMessage($dock,513,1,$journalPoint)
@@ -171,6 +172,21 @@ foreach ($mode in 1,0) {
                     [Win]::SendMessage($dock,514,0,$journalPoint)
                     Start-Sleep -Milliseconds 400
                     if (![Win]::IsWindowVisible($combo)) { throw 'Settings did not return from journal' }
+                    Save-PdfkaWindow $h "after-journal" 2
+                    [Win]::GetWindowRect($h,$frame)
+                    $settingsX = $panel[0] - $frame[0] + 12
+                    $settingsY = $panel[1] - $frame[1] + 124
+                    $beforeSettings = Get-PixelSignature 'before-journal' $settingsX $settingsY 270 185 1
+                    $afterSettings = Get-PixelSignature 'after-journal' $settingsX $settingsY 270 185 1
+                    if ($beforeSettings -cne $afterSettings) { throw 'Settings changed visually on journal round trip' }
+                    # Reopen the journal from the restored parameter view.
+                    [Win]::SendMessage($dock,513,1,$journalPoint)
+                    [Win]::SendMessage($dock,514,0,$journalPoint)
+                    Start-Sleep -Milliseconds 400
+                    Save-PdfkaWindow $h 'journal-reopened' 2
+                    [Win]::SendMessage($dock,513,1,$journalPoint)
+                    [Win]::SendMessage($dock,514,0,$journalPoint)
+                    Start-Sleep -Milliseconds 400
                     if (![Win]::SelectTool($dock,4)) { throw 'Cannot select calibration' }
                     Start-Sleep -Milliseconds 400
                     Save-PdfkaWindow $h 'calibration' 2

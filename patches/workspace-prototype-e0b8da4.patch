@@ -298,7 +298,7 @@ index 7dbfd82..a48e7e4 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..3bac984 100644
+index a2a7c81..fcdda87 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -378,7 +378,7 @@ index a2a7c81..3bac984 100644
      void Update();
      void Calibrate(VirtMouseEvent* = nullptr);
      void Clear(VirtMouseEvent* = nullptr);
-@@ -96,6 +137,62 @@ void MeasurementToolbar::SaveScale() {
+@@ -96,6 +137,72 @@ void MeasurementToolbar::SaveScale() {
      ScheduleSaveSettings();
  }
  
@@ -418,21 +418,31 @@ index a2a7c81..3bac984 100644
 +    win->ctrl->GoToPage(done[index].pageNo, true);
 +}
 +
++// The WindowBase virtual tree stores layout leaves independently. Collapsing
++// only a VBox stops layout, but does not stop its children painting.
++static void SetMeasurementGroupVisible(ILayout* item, bool visible) {
++    if (!item) return;
++    if (auto* virt = item->AsVirtCtrl()) {
++        virt->SetIsVisible(visible);
++    } else {
++        item->SetVisibility(visible ? Visibility::Visible : Visibility::Collapse);
++    }
++    for (int i = 0; i < item->LayoutChildCount(); ++i) {
++        SetMeasurementGroupVisible(item->LayoutChildAt(i), visible);
++    }
++}
++
 +void MeasurementToolbar::ToggleJournal(VirtMouseEvent*) {
 +    journalShown = !journalShown;
 +    journalButton->SetText(journalShown ? Tr("Parameters") : Tr("Measurement journal"));
-+    parameters->SetVisibility(journalShown ? Visibility::Collapse : Visibility::Visible);
-+    journal->SetVisibility(journalShown ? Visibility::Visible : Visibility::Collapse);
-+    // These native child windows must be hidden explicitly when their layout is collapsed.
-+    bool settings = !journalShown;
-+    bool needsLength = tool == MeasureTool::Calibrate || tool == MeasureTool::Volume;
-+    mode->SetIsVisible(settings);
-+    preset->SetIsVisible(settings);
-+    unitEdit->SetIsVisible(settings);
-+    snap->SetIsVisible(settings);
-+    knownLength->SetIsVisible(settings && needsLength);
-+    lengthLabel->SetIsVisible(needsLength);
-+    apply->SetIsVisible(tool == MeasureTool::Calibrate);
++    SetMeasurementGroupVisible(parameters, !journalShown);
++    SetMeasurementGroupVisible(journal, journalShown);
++    if (!journalShown) {
++        bool needsLength = tool == MeasureTool::Calibrate || tool == MeasureTool::Volume;
++        knownLength->SetIsVisible(needsLength);
++        lengthLabel->SetIsVisible(needsLength);
++        apply->SetIsVisible(tool == MeasureTool::Calibrate);
++    }
 +    if (journalShown) RefreshJournal();
 +    DoLayout();
 +    HwndInvalidate(hwnd);
@@ -441,7 +451,7 @@ index a2a7c81..3bac984 100644
  void MeasurementToolbar::Update() {
      apply->SetIsEnabled(tool == MeasureTool::Calibrate && haveCalib && Dist(calib.pts[0], calib.pts[1]) > 0);
      PointF pts[kMaxMeasurePoints];
-@@ -132,30 +229,57 @@ void MeasurementToolbar::Update() {
+@@ -132,30 +239,57 @@ void MeasurementToolbar::Update() {
          st = Tr("Click the end point on the same page.");
      }
      status->SetText(st);
@@ -500,7 +510,7 @@ index a2a7c81..3bac984 100644
      Update();
      if (win) {
          HwndSetFocus(win->hwndFrame);
-@@ -182,6 +306,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+@@ -182,6 +316,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
      }
      scale = (float)ratio;
      str::ReplaceWithCopy(&unit, units);
@@ -508,7 +518,7 @@ index a2a7c81..3bac984 100644
      SaveScale();
      Update();
      HwndSetFocus(win->hwndFrame);
-@@ -200,6 +325,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
+@@ -200,6 +335,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
      scale = DefaultScale();
      str::ReplaceWithCopy(&unit, StrL("pt"));
      unitEdit->SetText(unit);
@@ -516,7 +526,7 @@ index a2a7c81..3bac984 100644
      SaveScale();
      Update();
  }
-@@ -216,10 +342,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -216,10 +352,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -538,7 +548,7 @@ index a2a7c81..3bac984 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,10 +369,66 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,10 +379,67 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -597,6 +607,7 @@ index a2a7c81..3bac984 100644
 +        goToSheet->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::GoToSheet>(this);
 +        journal->AddChild(goToSheet);
 +        box->AddChild(journal, 1);
++        SetMeasurementGroupVisible(journal, false);
 +    }
      auto* table = new Table();
      table->SetSize(4, 2);
@@ -606,7 +617,7 @@ index a2a7c81..3bac984 100644
      const Str labels[] = {Tr("Tool:"), Tr("Known length:"), Tr("Units:"), Tr("Scale:")};
      for (int i = 0; i < dimofi(labels); i++) {
          auto* label = NewVirtText({.s = labels[i], .font = font, .isRtl = IsUIRtl()});
-@@ -287,10 +478,10 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -287,10 +489,10 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      unitEdit->Create(editArgs);
      table->SetCell(1, 1, knownLength).alignH = CrossAxisAlign::Stretch;
      table->SetCell(2, 1, unitEdit).alignH = CrossAxisAlign::Stretch;
@@ -619,7 +630,7 @@ index a2a7c81..3bac984 100644
  
      auto* buttons = new HBox();
      buttons->gap = DpiScale(8);
-@@ -300,19 +491,26 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,19 +502,26 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -655,7 +666,7 @@ index a2a7c81..3bac984 100644
      LayoutSetRtl(layout, IsUIRtl());
  
      scale = DefaultScale();
-@@ -322,12 +520,39 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -322,12 +531,39 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      if (fs && isfinite(fs->measurementScale) && fs->measurementScale > 0 && len(fs->measurementUnit) > 0) {
          scale = fs->measurementScale;
          str::ReplaceWithCopy(&unit, fs->measurementUnit);
@@ -697,7 +708,7 @@ index a2a7c81..3bac984 100644
      return true;
  }
  
-@@ -351,12 +576,35 @@ void ToggleMeasurement(MainWindow* win) {
+@@ -351,12 +587,35 @@ void ToggleMeasurement(MainWindow* win) {
      }
  }
  
