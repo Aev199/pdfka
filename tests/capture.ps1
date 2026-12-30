@@ -179,6 +179,28 @@ foreach ($mode in 1,0) {
             Save-PdfkaWindow $h 'navigation' 2
             [Win]::GetWindowRect($canvas,$sheet)
             if ($sheet[0] -le $left[2]) { throw 'Thumbnail command did not open the sidebar' }
+            # Locate the slider by its unfilled track on the standard light CI desktop.
+            Save-PdfkaWindow $nav 'slider-start' 2
+            $img = [Drawing.Bitmap]::new("$pwd/shots/slider-start.png")
+            try {
+                $y = [int]($img.Height / 2) - 1
+                $span = 0
+                for ($x=0; $x -lt $img.Width; $x++) {
+                    $c = $img.GetPixel($x,$y)
+                    if ($c.R -eq 216 -and $c.G -eq 226 -and $c.B -eq 232) { $span++ }
+                    else { $span = 0 }
+                    if ($span -eq 48) { break }
+                }
+                if ($span -ne 48) { throw 'Zoom track missing' }
+            } finally { $img.Dispose() }
+            $pt = ($y -shl 16) + $x
+            [Win]::SendMessage($nav,513,1,$pt-24)
+            [Win]::SendMessage($nav,512,1,$pt)
+            Start-Sleep -Milliseconds 300
+            Save-PdfkaWindow $h 'zoom-preview' 2
+            [Win]::SendMessage($nav,514,0,$pt)
+            Start-Sleep -Milliseconds 800
+            Save-PdfkaWindow $h 'zoom-applied' 2
         }
     } finally {
         if (!$p.HasExited) {
