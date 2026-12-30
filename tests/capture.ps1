@@ -24,9 +24,13 @@ public class Win {
     return false;
   }
   public static bool CheckScale(IntPtr dock, bool select) {
+    return CheckCombo(dock, "1:500", "1:500", select);
+  }
+  public static bool CheckCombo(IntPtr dock, string marker, string item, bool select) {
     IntPtr combo = IntPtr.Zero;
     while ((combo=FindWindowEx(dock,combo,"ComboBox",IntPtr.Zero)) != IntPtr.Zero) {
-      var idx=SendText(combo,0x158,new IntPtr(-1),"1:500"); // CB_FINDSTRINGEXACT
+      if (SendText(combo,0x158,new IntPtr(-1),marker).ToInt64()<0) continue;
+      var idx=SendText(combo,0x158,new IntPtr(-1),item); // CB_FINDSTRINGEXACT
       if (idx.ToInt64()<0) continue;
       if (!select) return SendMessage(combo,0x147,IntPtr.Zero,IntPtr.Zero)==idx; // CB_GETCURSEL
       if (SendMessage(combo,0x14E,idx,IntPtr.Zero)!=idx) return false;
@@ -328,6 +332,72 @@ foreach ($scene in 'tabs','home') {
         if (!$app.HasExited) {
             [Win]::PostMessage($app.MainWindowHandle,16,0,0)
             if (!$app.WaitForExit(3000)) { $app.Kill() }
+        }
+    }
+}
+# Exercise the actual native controls on two sheets with identical geometry but
+# different preset scales, a shared display unit and three decimal places.
+$scaleProfile = Join-Path $sample 'scales'
+New-Item -Type Directory $scaleProfile | Out-Null
+foreach ($round in 1,2) {
+    $app = Start-Process .\dist\SumatraPDF.exe -ArgumentList "-for-testing -lang ru -appdata `"$scaleProfile`" -view `"single page`" -zoom fitpage Multi-scale.pdf" -PassThru
+    try {
+        Start-Sleep -Seconds 4
+        $app.Refresh()
+        $h = $app.MainWindowHandle
+        if ($h -eq [IntPtr]::Zero) { throw 'Missing multi-sheet frame' }
+        [Win]::SendMessage($h,274,61488,0)
+        Start-Sleep -Milliseconds 800
+        [Win]::SendMessage($h,273,560,0)
+        Start-Sleep -Milliseconds 800
+        $dock = [Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0)
+        $canvas = [Win]::FindWindowEx($h,0,'SUMATRA_PDF_CANVAS',0)
+        if ($dock -eq [IntPtr]::Zero) { throw 'Missing multi-sheet measurement dock' }
+        [Win]::SendMessage($h,273,260,0) # previous page (always start on page 1)
+        Start-Sleep -Milliseconds 500
+        $values = @()
+        foreach ($page in 1,2) {
+            if ($page -eq 2) {
+                [Win]::SendMessage($h,273,259,0)
+                Start-Sleep -Milliseconds 700
+            }
+            $preset = if ($page -eq 1) { '1:500' } else { '1:100' }
+            if (![Win]::CheckCombo($dock,'1:500',$preset,($round -eq 1))) { throw "Scale not retained on page $page, round $round" }
+            if (![Win]::CheckCombo($dock,'mm','cm',($round -eq 1))) { throw 'Display units not retained' }
+            if (![Win]::CheckCombo($dock,'0','3',($round -eq 1))) { throw 'Precision not retained' }
+            $sheet = [int[]]::new(4)
+            [Win]::GetWindowRect($canvas,$sheet)
+            if ($round -eq 1) {
+                foreach ($fraction in 0.34,0.62) {
+                    $pt = ([int](($sheet[3]-$sheet[1])*0.5) -shl 16) + [int](($sheet[2]-$sheet[0])*$fraction)
+                    [Win]::SendMessage($canvas,513,1,$pt)
+                    [Win]::SendMessage($canvas,514,0,$pt)
+                }
+            }
+            Start-Sleep -Milliseconds 400
+            Save-PdfkaWindow $h "scale-$round-sheet-$page" 2
+            $panel = [int[]]::new(4)
+            [Win]::GetWindowRect($dock,$panel)
+            $copy = (26 -shl 16) + ($panel[2]-$panel[0]-52)
+            [Win]::SendMessage($dock,512,0,$copy)
+            [Win]::SendMessage($dock,513,1,$copy)
+            [Win]::SendMessage($dock,514,0,$copy)
+            Start-Sleep -Milliseconds 250
+            $text = Get-Clipboard -Raw
+            if ($text -notmatch '^(\d+\.\d{3}) cm') { throw "Expected 3 decimal cm on sheet ${page}: $text" }
+            $values += [double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
+        }
+        if ([Math]::Abs($values[0]/$values[1]-5) -gt 0.05) { throw "Different sheet scales did not yield 5:1: $values" }
+        $journal = (26 -shl 16) + ($panel[2]-$panel[0]-140)
+        [Win]::SendMessage($dock,512,0,$journal)
+        [Win]::SendMessage($dock,513,1,$journal)
+        [Win]::SendMessage($dock,514,0,$journal)
+        Start-Sleep -Milliseconds 400
+        Save-PdfkaWindow $h "scale-$round-journal" 2
+    } finally {
+        if (!$app.HasExited) {
+            $app.CloseMainWindow()
+            if (!$app.WaitForExit(4000)) { $app.Kill(); throw 'Multi-sheet app did not close cleanly' }
         }
     }
 }

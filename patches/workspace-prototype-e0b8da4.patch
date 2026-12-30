@@ -1,3 +1,27 @@
+diff --git a/cmd/gen-settings.ts b/cmd/gen-settings.ts
+index 8ae2e6c..9654b36 100644
+--- a/cmd/gen-settings.ts
++++ b/cmd/gen-settings.ts
+@@ -1503,6 +1503,7 @@ const fileState: Field[] = [
+   field("MeasurementScale", Float, 0, "calibrated measurement units per document coordinate; 0 uses points"),
+   field("MeasurementUnit", Str, null, "unit name for calibrated measurements"),
+   field("Measurements", Str, null, "finished measurements in page coordinates"),
++  field("MeasurementPageScales", Str, null, "PDFka page calibration and measurement display options"),
+   field(
+     "ContentSha1",
+     Str,
+diff --git a/cmd/ng-gen-settings.ts b/cmd/ng-gen-settings.ts
+index 6c23307..e850185 100644
+--- a/cmd/ng-gen-settings.ts
++++ b/cmd/ng-gen-settings.ts
+@@ -1500,6 +1500,7 @@ const fileState: Field[] = [
+   field("MeasurementScale", Float, 0, "calibrated measurement units per document coordinate; 0 uses points"),
+   field("MeasurementUnit", Str, null, "unit name for calibrated measurements"),
+   field("Measurements", Str, null, "finished measurements in page coordinates"),
++  field("MeasurementPageScales", Str, null, "PDFka page calibration and measurement display options"),
+   field(
+     "ContentSha1",
+     Str,
 diff --git a/src/Canvas.cpp b/src/Canvas.cpp
 index e37f11b..4961fb5 100644
 --- a/src/Canvas.cpp
@@ -298,7 +322,7 @@ index 7dbfd82..a48e7e4 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..fcdda87 100644
+index a2a7c81..4d96f34 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -319,7 +343,7 @@ index a2a7c81..fcdda87 100644
  // The Measure window: pick a tool, then click points on the page. Points are
  // kept in page coordinates, so zooming, scrolling or rotating between clicks
  // doesn't move them, and finished measurements stay on the page, labeled,
-@@ -46,12 +50,47 @@
+@@ -46,12 +50,55 @@
  // Clicks snap to the ends and corners of the page's vector lines.
  // Ctrl + click deletes a measurement.
  
@@ -339,6 +363,14 @@ index a2a7c81..fcdda87 100644
      MainWindow* win = nullptr;
      DropDown* mode = nullptr;
      DropDown* preset = nullptr;
++    DropDown* displayUnits = nullptr;
++    DropDown* precisionChoice = nullptr;
++    VirtText* scaleLabel = nullptr;
++    VirtText* totalsNote = nullptr;
++    int scalePageNo = 1;
++    void SyncPage(int pageNo);
++    void ChooseDisplay();
++    bool ApplyPageScale(double ratio, Str units);
      VirtText* lengthLabel = nullptr;
 +    bool isPdfkaDock = false;
      VirtButton* exportCsv = nullptr;
@@ -367,7 +399,7 @@ index a2a7c81..fcdda87 100644
      void Export(VirtMouseEvent*) { SaveDataToFile(hwnd, StrL("measurements.csv"), MeasurementsCsvTemp(this)); }
      Edit* knownLength = nullptr;
      Edit* unitEdit = nullptr;
-@@ -65,8 +104,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+@@ -65,8 +112,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
@@ -378,27 +410,49 @@ index a2a7c81..fcdda87 100644
      void Update();
      void Calibrate(VirtMouseEvent* = nullptr);
      void Clear(VirtMouseEvent* = nullptr);
-@@ -96,6 +137,72 @@ void MeasurementToolbar::SaveScale() {
-     ScheduleSaveSettings();
- }
- 
+@@ -90,10 +139,90 @@ void MeasurementToolbar::SaveScale() {
+     if (!fs) {
+         return;
+     }
+-    bool isDefault = str::Eq(unit, StrL("pt")) && scale == DefaultScale();
+-    fs->measurementScale = isDefault ? 0 : (float)scale;
+-    str::ReplaceWithCopy(&fs->measurementUnit, isDefault ? Str{} : unit);
+-    ScheduleSaveSettings();
++    SavePageMeasurementScales(this, fs);
++    SaveMeasurements(this, fs); // depth may have been converted along with the calibration
++}
++
 +void MeasurementToolbar::RefreshJournal() {
 +    if (!journalShown || !journalList) return;
 +    auto* model = new ListBoxModelStrings();
 +    MeasurementTotals totals;
++    auto target = MeasurementDisplayScale(this, scalePageNo);
++    int excluded = 0;
 +    const char* types[] = {"Length", "Rectangular area", "Radius", "Guide line", "Calibrate",
 +                           "Polygon area", "Perimeter", "Volume", "Count"};
 +    // Newest first; selection maps directly to the corresponding record.
 +    for (int i = len(done) - 1; i >= 0; --i) {
 +        const auto& m = done[i];
-+        AddMeasurementTotal(totals, m, scale);
++        auto raw = MeasurementScaleForPage(this, m.pageNo);
++        auto shown = MeasurementDisplayScale(this, m.pageNo);
++        double factor = MeasurementUnitConversion(raw.unit, target.unit);
++        if (factor > 0) AddMeasurementTotal(totals, m, raw.scale * factor);
++        else if (m.tool == MeasureTool::Length || m.tool == MeasureTool::Area ||
++                 m.tool == MeasureTool::Polygon || m.tool == MeasureTool::Perimeter) ++excluded;
 +        double value = 0;
 +        Str kind = Tr(types[(int)m.tool]);
-+        bool numeric = MeasurementValue(m, scale, &value);
++        bool numeric = MeasurementValue(m, raw.scale, &value);
++        if (numeric && m.tool != MeasureTool::Count) {
++            double conversion = MeasurementUnitConversion(raw.unit, shown.unit);
++            value *= conversion;
++            if (m.tool == MeasureTool::Area || m.tool == MeasureTool::Polygon || m.tool == MeasureTool::Volume)
++                value *= conversion;
++            if (m.tool == MeasureTool::Volume) value *= conversion;
++        }
 +        const char* suffix = m.tool == MeasureTool::Area || m.tool == MeasureTool::Polygon ? "\xC2\xB2" :
 +                             m.tool == MeasureTool::Volume ? "\xC2\xB3" : "";
 +        Str resultText = numeric ? (m.tool == MeasureTool::Count ? fmt("#%d", m.number) :
-+                                    fmt("%.8g %s%s", value, unit, Str(suffix))) : kind;
++                                    fmt("%s %s%s", MeasurementNumberTemp(this, value), shown.unit, Str(suffix))) : kind;
 +        model->strings.Append(fmt("%d  |  %s%s%s", m.pageNo, resultText,
 +                                   numeric && m.tool != MeasureTool::Count ? StrL("  ·  ") : Str{},
 +                                   numeric && m.tool != MeasureTool::Count ? kind : Str{}));
@@ -406,9 +460,11 @@ index a2a7c81..fcdda87 100644
 +    journalList->SetModel(model);
 +    goToSheet->SetIsEnabled(false);
 +    journalCount->SetText(fmt(Tr("Measurements: %d (all pages)").s, len(done)));
-+    totalLength->SetText(fmt(Tr("Length total: %.8g %s").s, totals.length, unit));
-+    totalPerimeter->SetText(fmt(Tr("Perimeter total: %.8g %s").s, totals.perimeter, unit));
-+    totalArea->SetText(fmt(Tr("Area total: %.8g %s²").s, totals.area, unit));
++    totalLength->SetText(fmt(Tr("Length total: %s %s").s, MeasurementNumberTemp(this, totals.length), target.unit));
++    totalPerimeter->SetText(fmt(Tr("Perimeter total: %s %s").s, MeasurementNumberTemp(this, totals.perimeter), target.unit));
++    totalArea->SetText(fmt(Tr("Area total: %s %s²").s, MeasurementNumberTemp(this, totals.area), target.unit));
++    totalsNote->SetText(excluded ? fmt(Tr("Other units excluded: %d").s, excluded)
++                                 : Tr("Totals use each sheet's scale"));
 +    HwndInvalidate(hwnd);
 +}
 +
@@ -446,19 +502,41 @@ index a2a7c81..fcdda87 100644
 +    if (journalShown) RefreshJournal();
 +    DoLayout();
 +    HwndInvalidate(hwnd);
-+}
-+
+ }
+ 
  void MeasurementToolbar::Update() {
-     apply->SetIsEnabled(tool == MeasureTool::Calibrate && haveCalib && Dist(calib.pts[0], calib.pts[1]) > 0);
-     PointF pts[kMaxMeasurePoints];
-@@ -132,30 +239,57 @@ void MeasurementToolbar::Update() {
+@@ -107,12 +236,16 @@ void MeasurementToolbar::Update() {
+         text = MeasurementTextTemp(this, cur, n, pts);
+     } else if (tool == MeasureTool::Calibrate && haveCalib) {
+         text = MeasurementTextTemp(this, calib, 2, calib.pts);
+-    } else if (len(done) > 0) {
+-        const Measurement& m = done[len(done) - 1];
+-        int n = MeasurementPoints(this, m, false, pts);
+-        text = MeasurementTextTemp(this, m, n, pts);
++    } else {
++        for (int i = len(done) - 1; i >= 0; --i) {
++            const Measurement& m = done[i];
++            if (m.pageNo != scalePageNo) continue;
++            int n = MeasurementPoints(this, m, false, pts);
++            text = MeasurementTextTemp(this, m, n, pts);
++            break;
++        }
+     }
+-    result->SetText(len(text) > 0 ? Str(text) : Str(fmt(Tr("Units: %s").s, unit)));
++    result->SetText(len(text) > 0 ? Str(text) : Str(fmt(Tr("Units: %s").s, MeasurementDisplayScale(this, scalePageNo).unit)));
+ 
+     Str st;
+     if (IsPolygonTool(tool)) {
+@@ -132,30 +265,97 @@ void MeasurementToolbar::Update() {
          st = Tr("Click the end point on the same page.");
      }
      status->SetText(st);
 +    if (copyResult) copyResult->SetIsEnabled(len(text) > 0 && HasPermission(Perm::CopySelection));
      exportCsv->SetIsEnabled(len(done) > 0);
      clear->SetIsEnabled(len(done) > 0 || haveCalib);
-     resetScale->SetIsEnabled(scale != DefaultScale() || !str::Eq(unit, StrL("pt")));
+-    resetScale->SetIsEnabled(scale != DefaultScale() || !str::Eq(unit, StrL("pt")));
++    auto active = MeasurementScaleForPage(this, scalePageNo);
++    resetScale->SetIsEnabled(active.scale != DefaultScale() || !str::Eq(active.unit, StrL("pt")));
 +    if (journalShown && !nPts) RefreshJournal();
      HwndInvalidate(hwnd);
      if (win) {
@@ -466,14 +544,19 @@ index a2a7c81..fcdda87 100644
      }
  }
  
+-void MeasurementToolbar::ChoosePreset() {
+-    if (!SetScalePreset(this, CbGetCurrentSelection(preset), DefaultScale())) return;
+-    unitEdit->SetText(unit);
+-    CbSetCurrentSelection(preset, 0);
 +// File history stores the ratio as a float, without a preset index. Match
 +// at the same precision and never overwrite the calibrated value to format it.
 +void MeasurementToolbar::SyncScaleLabel() {
 +    int match = 0;
 +    MeasurementState candidate;
++    auto active = MeasurementScaleForPage(this, scalePageNo);
 +    double baseScale = DefaultScale();
 +    for (int i = 1; SetScalePreset(&candidate, i, baseScale); ++i) {
-+        if (str::Eq(candidate.unit, unit) && (float)candidate.scale == (float)scale) {
++        if (str::Eq(candidate.unit, active.unit) && (float)candidate.scale == (float)active.scale) {
 +            match = i;
 +            break;
 +        }
@@ -482,12 +565,48 @@ index a2a7c81..fcdda87 100644
 +    CbSetCurrentSelection(preset, match);
 +}
 +
- void MeasurementToolbar::ChoosePreset() {
-     if (!SetScalePreset(this, CbGetCurrentSelection(preset), DefaultScale())) return;
-     unitEdit->SetText(unit);
--    CbSetCurrentSelection(preset, 0);
-+    if (!win || win->measurementDock != hwnd) CbSetCurrentSelection(preset, 0);
++void MeasurementToolbar::SyncPage(int pageNo) {
++    if (pageNo < 1 || !win || !win->AsFixed() || pageNo > win->AsFixed()->PageCount()) return;
++    if (scalePageNo != pageNo) {
++        nPts = 0;
++        haveHover = false;
++        haveCalib = false;
++    }
++    scalePageNo = pageNo;
++    scaleLabel->SetText(fmt(Tr("Scale (sheet %d):").s, pageNo));
++    unitEdit->SetText(MeasurementScaleForPage(this, pageNo).unit);
++    SyncScaleLabel();
++    Update();
++}
++
++bool MeasurementToolbar::ApplyPageScale(double ratio, Str units) {
++    if (!SetPageMeasurementScale(this, scalePageNo, ratio, units)) {
++        status->SetText(Tr("Invalid calibration or incompatible volume units."));
++        HwndInvalidate(hwnd);
++        return false;
++    }
++    nPts = 0;
++    haveHover = false;
      SaveScale();
++    SyncPage(scalePageNo);
++    return true;
++}
++
++void MeasurementToolbar::ChoosePreset() {
++    MeasurementState candidate;
++    if (!SetScalePreset(&candidate, CbGetCurrentSelection(preset), DefaultScale())) {
++        SyncScaleLabel();
++        return;
++    }
++    bool ok = ApplyPageScale(candidate.scale, candidate.unit);
++    str::Free(candidate.unit);
++    if (!ok) SyncScaleLabel();
++}
++
++void MeasurementToolbar::ChooseDisplay() {
++    precision = CbGetCurrentSelection(precisionChoice);
++    displayUnit = CbGetCurrentSelection(displayUnits);
++    SavePageMeasurementScales(this, FileHistoryFindByPath(win->CurrentTab()->filePath));
      Update();
  }
  
@@ -496,6 +615,7 @@ index a2a7c81..fcdda87 100644
 +    if (win && win->hwndWorkspace) HwndInvalidate(win->hwndWorkspace);
      nPts = 0;
      haveHover = false;
++    haveCalib = false;
      lengthLabel->SetText(tool == MeasureTool::Volume ? Tr("Depth:") : Tr("Known length:"));
      knownLength->SetIsEnabled(tool == MeasureTool::Calibrate || tool == MeasureTool::Volume);
      unitEdit->SetIsEnabled(tool == MeasureTool::Calibrate);
@@ -510,23 +630,32 @@ index a2a7c81..fcdda87 100644
      Update();
      if (win) {
          HwndSetFocus(win->hwndFrame);
-@@ -182,6 +316,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+@@ -180,10 +380,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+         HwndInvalidate(hwnd);
+         return;
      }
-     scale = (float)ratio;
-     str::ReplaceWithCopy(&unit, units);
-+    if (win->measurementDock == hwnd) SyncScaleLabel();
-     SaveScale();
-     Update();
+-    scale = (float)ratio;
+-    str::ReplaceWithCopy(&unit, units);
+-    SaveScale();
+-    Update();
++    if (calib.pageNo != scalePageNo || !ApplyPageScale((float)ratio, units)) return;
      HwndSetFocus(win->hwndFrame);
-@@ -200,6 +335,7 @@ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
-     scale = DefaultScale();
-     str::ReplaceWithCopy(&unit, StrL("pt"));
-     unitEdit->SetText(unit);
-+    CbSetCurrentSelection(preset, 0);
-     SaveScale();
-     Update();
  }
-@@ -216,10 +352,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+ 
+@@ -197,11 +394,7 @@ void MeasurementToolbar::Clear(VirtMouseEvent*) {
+ }
+ 
+ void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
+-    scale = DefaultScale();
+-    str::ReplaceWithCopy(&unit, StrL("pt"));
+-    unitEdit->SetText(unit);
+-    SaveScale();
+-    Update();
++    ApplyPageScale(DefaultScale(), StrL("pt"));
+ }
+ 
+ void MeasurementToolbar::OnClose(WindowBase::CloseEvent*) {
+@@ -216,10 +409,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -548,7 +677,7 @@ index a2a7c81..fcdda87 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,10 +379,67 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,14 +436,73 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -593,8 +722,8 @@ index a2a7c81..fcdda87 100644
 +        totalPerimeter = NewVirtText({.font = font, .ellipsis = true});
 +        totalArea = NewVirtText({.font = font, .ellipsis = true});
 +        for (auto* label : {journalCount, totalLength, totalPerimeter, totalArea}) journal->AddChild(label);
-+        auto* note = NewVirtText({.s = Tr("Totals at the current scale"), .font = font, .ellipsis = true});
-+        journal->AddChild(note);
++        totalsNote = NewVirtText({.font = font, .ellipsis = true});
++        journal->AddChild(totalsNote);
 +        journalList = new VirtListBox(IsUIRtl());
 +        journalList->font = font;
 +        journalList->idealSizeLines = 3;
@@ -610,14 +739,43 @@ index a2a7c81..fcdda87 100644
 +        SetMeasurementGroupVisible(journal, false);
 +    }
      auto* table = new Table();
-     table->SetSize(4, 2);
+-    table->SetSize(4, 2);
++    table->SetSize(6, 2);
      table->colGap = DpiScale(8);
 -    table->rowGap = DpiScale(6);
+-    const Str labels[] = {Tr("Tool:"), Tr("Known length:"), Tr("Units:"), Tr("Scale:")};
 +    table->rowGap = DpiScale(dock ? 8 : 6);
-     const Str labels[] = {Tr("Tool:"), Tr("Known length:"), Tr("Units:"), Tr("Scale:")};
++    const Str labels[] = {Tr("Tool:"), Tr("Known length:"), Tr("Calibration unit:"), Tr("Scale:"),
++                          Tr("Result units:"), Tr("Decimal places:")};
      for (int i = 0; i < dimofi(labels); i++) {
          auto* label = NewVirtText({.s = labels[i], .font = font, .isRtl = IsUIRtl()});
-@@ -287,10 +489,10 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+         if (i == 1) lengthLabel = label;
++        if (i == 3) scaleLabel = label;
+         table->SetCell(i, 0, label);
+     }
+     DropDown::CreateArgs ddArgs;
+@@ -256,6 +517,20 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+     CbSetCurrentSelection(preset, 0);
+     preset->onSelectionChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::ChoosePreset>(this);
+     table->SetCell(3, 1, preset).alignH = CrossAxisAlign::Stretch;
++    displayUnits = new DropDown();
++    displayUnits->Create(ddArgs);
++    StrVec units;
++    ListMeasurementDisplayUnits(units);
++    displayUnits->SetItems(units);
++    displayUnits->onSelectionChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::ChooseDisplay>(this);
++    table->SetCell(4, 1, displayUnits).alignH = CrossAxisAlign::Stretch;
++    precisionChoice = new DropDown();
++    precisionChoice->Create(ddArgs);
++    StrVec decimals;
++    for (int i = 0; i <= 6; ++i) decimals.Append(fmt("%d", i));
++    precisionChoice->SetItems(decimals);
++    precisionChoice->onSelectionChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::ChooseDisplay>(this);
++    table->SetCell(5, 1, precisionChoice).alignH = CrossAxisAlign::Stretch;
+     mode = new DropDown();
+     mode->Create(ddArgs);
+     // in MeasureTool order
+@@ -287,10 +562,10 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      unitEdit->Create(editArgs);
      table->SetCell(1, 1, knownLength).alignH = CrossAxisAlign::Stretch;
      table->SetCell(2, 1, unitEdit).alignH = CrossAxisAlign::Stretch;
@@ -630,7 +788,7 @@ index a2a7c81..fcdda87 100644
  
      auto* buttons = new HBox();
      buttons->gap = DpiScale(8);
-@@ -300,19 +502,26 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,34 +575,70 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -666,13 +824,19 @@ index a2a7c81..fcdda87 100644
      LayoutSetRtl(layout, IsUIRtl());
  
      scale = DefaultScale();
-@@ -322,12 +531,39 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+     str::ReplaceWithCopy(&unit, StrL("pt"));
+     FileState* fs = FileHistoryFindByPath(win->CurrentTab()->filePath);
+-    LoadMeasurements(this, fs, win->AsFixed()->PageCount());
      if (fs && isfinite(fs->measurementScale) && fs->measurementScale > 0 && len(fs->measurementUnit) > 0) {
          scale = fs->measurementScale;
          str::ReplaceWithCopy(&unit, fs->measurementUnit);
-+        if (dock) SyncScaleLabel();
      }
-     unitEdit->SetText(unit);
+-    unitEdit->SetText(unit);
++    LoadPageMeasurementScales(this, fs, win->AsFixed()->PageCount());
++    LoadMeasurements(this, fs, win->AsFixed()->PageCount());
++    CbSetCurrentSelection(displayUnits, displayUnit);
++    CbSetCurrentSelection(precisionChoice, precision);
++    SyncPage(win->AsFixed()->CurrentPageNo());
      SetMode();
 -    SizeToLayout(this, layout, DpiScale(440), 0, win->hwndFrame);
 +    if (dock) {
@@ -708,7 +872,7 @@ index a2a7c81..fcdda87 100644
      return true;
  }
  
-@@ -351,12 +587,35 @@ void ToggleMeasurement(MainWindow* win) {
+@@ -351,18 +662,46 @@ void ToggleMeasurement(MainWindow* win) {
      }
  }
  
@@ -744,6 +908,44 @@ index a2a7c81..fcdda87 100644
      bar->win = nullptr;
      bar->SetIsVisible(false);
      bar->ScheduleDelete();
+     win->RedrawCanvas();
+ }
+ 
++void MeasurementPageChanged(MainWindow* win, int pageNo) {
++    auto* bar = win ? win->measurementToolbar : nullptr;
++    if (bar && bar->scalePageNo != pageNo) bar->SyncPage(pageNo);
++}
++
+ // Drops the measurement being clicked; false if there was none.
+ bool MeasurementCancel(MainWindow* win) {
+     auto* bar = win ? win->measurementToolbar : nullptr;
+@@ -422,6 +761,7 @@ bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
+         // a measurement stays on the page it started on
+         return true;
+     }
++    if (!bar->nPts && pageNo != bar->scalePageNo) bar->SyncPage(pageNo);
+     PointF p = SnappedPoint(bar, dm, pageNo, pt);
+     bar->lastPt = p;
+     Str depth = bar->knownLength->GetTextTemp();
+@@ -642,5 +982,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+         bar->SetMode();
+     }
+ 
+-    return MeasurementTestStateTemp(bar);
++    return MeasurementTestStateTemp(bar, bar->scalePageNo);
+ }
+diff --git a/src/MeasurementToolbar.h b/src/MeasurementToolbar.h
+index e97c07e..81dd78f 100644
+--- a/src/MeasurementToolbar.h
++++ b/src/MeasurementToolbar.h
+@@ -6,6 +6,7 @@ struct Gfx;
+ 
+ void ToggleMeasurement(MainWindow*);
+ void CloseMeasurement(MainWindow*);
++void MeasurementPageChanged(MainWindow*, int pageNo);
+ bool MeasurementCancel(MainWindow*);
+ bool MeasurementOnClick(MainWindow*, Point, bool ctrl);
+ bool MeasurementOnMove(MainWindow*, Point);
 diff --git a/src/PageThumbnails.cpp b/src/PageThumbnails.cpp
 index 98cf20e..b8ec9e1 100644
 --- a/src/PageThumbnails.cpp
@@ -781,11 +983,62 @@ index 98cf20e..b8ec9e1 100644
      }
  }
  
+diff --git a/src/Settings.cpp b/src/Settings.cpp
+index 1ba7ca6..71307ad 100644
+--- a/src/Settings.cpp
++++ b/src/Settings.cpp
+@@ -961,6 +961,7 @@ const FieldInfo gFileStateFields[] = {
+     {offsetof(FileState, layerStates), SettingType::String, 0},
+     {offsetof(FileState, measurementUnit), SettingType::String, 0},
+     {offsetof(FileState, measurements), SettingType::String, 0},
++    {offsetof(FileState, measurementPageScales), SettingType::String, 0},
+     {offsetof(FileState, contentSha1), SettingType::String, 0, true},
+     {offsetof(FileState, measurementScale), SettingType::Float, (intptr_t)"0"},
+     {offsetof(FileState, openCount), SettingType::Int, 0},
+@@ -1001,7 +1002,7 @@ StructInfo gFileStateInfo = {
+     (u16)dimof(gFileStateFields),
+     gFileStateFields,
+     "Favorites\0EBookUI\0TocState\0FilePath\0DecryptionKey\0SidebarView\0DisplayMode\0Zoom\0BgCol\0TabCol\0LayerStates"
+-    "\0MeasurementUnit\0Measurements\0ContentSha1\0MeasurementScale\0OpenCount\0LastClosedTime\0PageNo\0PageCount\0Flat"
++    "\0MeasurementUnit\0Measurements\0MeasurementPageScales\0ContentSha1\0MeasurementScale\0OpenCount\0LastClosedTime\0PageNo\0PageCount\0Flat"
+     "PageNo\0Rotation\0Brightness\0Contrast\0WindowState\0SidebarDx\0SplitView\0ScrollPos\0WindowPos\0IsPinned\0IsMissi"
+     "ng\0UseDefaultState\0ShowToc\0DisplayR2L\0UniformPageWidth\0TrimEmptyMargins\0UserCrop\0FreePan\0FacingStepOne\0Mi"
+     "rror\0ReadingAutoScrollSpeed\0ReadColumns\0TrimTopBottom\0TrimHeadersFooters\0TrimTop\0TrimBottom\0Columns\0Automa"
+@@ -1015,7 +1016,7 @@ StructInfo gFileStateInfo = {
+     "orientation, or a percentage such as 125%.\0Background color around the pages of this document. Leave empty to "
+     "use the usual canvas color.\0if given, overrides the tab color for this document\0visibility of the PDF's layers "
+     "(optional content groups), if changed: 1 (shown) or 0 (hidden) for each layer, in document order\0unit name for "
+-    "calibrated measurements\0finished measurements in page coordinates\0sha1 of the file's content, then its size and "
++    "calibrated measurements\0finished measurements in page coordinates\0PDFka page calibration and measurement display options\0sha1 of the file's content, then its size and "
+     "modification time when hashed, to match SumatraPDF Web files\0calibrated measurement units per document "
+     "coordinate; 0 uses points\0Number of times the file was opened, halved each week so recent opens count more when "
+     "sorting by frequency.\0when this document was last closed; zero if never\0Last page read, or bm:<bookmark> for a "
+diff --git a/src/Settings.h b/src/Settings.h
+index 84b39ae..6529d11 100644
+--- a/src/Settings.h
++++ b/src/Settings.h
+@@ -325,6 +325,8 @@ struct FileState {
+     Str measurementUnit;
+     // finished measurements in page coordinates
+     Str measurements;
++    // PDFka page calibration and measurement display options
++    Str measurementPageScales;
+     // sha1 of the file's content, then its size and modification time when
+     // hashed, to match SumatraPDF Web files
+     Str contentSha1;
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..89516d2 100644
+index 5a7b9a4..60ee76f 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
-@@ -2885,6 +2885,8 @@ static void CreateFrameLayout(MainWindow* win) {
+@@ -1685,6 +1685,7 @@ void ControllerCallbackHandler::PageNoChanged(DocController* ctrl, int pageNo) {
+ 
+     UpdateTocSelection(win, pageNo);
+     win->currPageNo = pageNo;
++    MeasurementPageChanged(win, pageNo);
+ 
+     if (!wnd) {
+         return;
+@@ -2885,6 +2886,8 @@ static void CreateFrameLayout(MainWindow* win) {
      win->sidebarBottomSlot = new HwndSlot();
      win->favoritesTabSlot = new HwndSlot();
      win->canvasSlot = new HwndSlot();
@@ -794,7 +1047,7 @@ index 5a7b9a4..89516d2 100644
      win->aiChatSlot = new HwndSlot();
      win->tabsSlot = new HwndSlot();
      win->tabsSlot->mapRtlX = true;
-@@ -2920,9 +2922,11 @@ static void CreateFrameLayout(MainWindow* win) {
+@@ -2920,9 +2923,11 @@ static void CreateFrameLayout(MainWindow* win) {
  
      auto* row = new HBox();
      row->alignCross = CrossAxisAlign::Stretch;
@@ -806,7 +1059,7 @@ index 5a7b9a4..89516d2 100644
      row->AddChild(win->aiChatSplitter);
      row->AddChild(win->aiChatSlot);
      win->frameLayout = row;
-@@ -7541,7 +7545,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7541,7 +7546,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      curState.tabsInTitlebar = win->tabsInTitlebar;
      curState.tabsVisible = win->tabsVisible;
      curState.tabColumnDx = UseVerticalTabs() ? DpiScale(VerticalTabsWidth()) : 0;
@@ -818,7 +1071,7 @@ index 5a7b9a4..89516d2 100644
      curState.isToolbarOverlay = win->isToolbarOverlay;
      curState.sidebarTopVisible = win->uiState.sidebarTopVisible;
      curState.sidebarMiddleVisible = win->uiState.sidebarMiddleVisible;
-@@ -7695,8 +7702,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7695,8 +7703,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      bool showColumn = vertical && win->tabsVisible && !win->IsFullScreenOrPresentation();
      bool showTabsBar = !vertical && !win->IsFullScreenOrPresentation() && !win->tabsInTitlebar && win->tabsVisible;
      bool showMenuRebar = showingMenuBar && (!win->tabsInTitlebar || win->IsFullScreen());
@@ -831,7 +1084,7 @@ index 5a7b9a4..89516d2 100644
  
      int tabHeight = GetTabbarHeight(win->hwndFrame);
      if (win->tabsCtrl) {
-@@ -7738,11 +7747,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7738,11 +7748,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      win->tabColumnSlot->dx = columnDx;
      int bodyDx = rc.dx - (showColumn ? columnDx + kSplitterDx : 0);
      SetVis(win->menuSlot, showMenuRebar);
@@ -845,7 +1098,7 @@ index 5a7b9a4..89516d2 100644
      win->toolbarBottomSlot->dy = rebarDy;
      bool showSigBar = !favAsTab && SigBarWanted(win);
      HWND hwndSigBar = showSigBar ? SigBarEnsure(win) : nullptr;
-@@ -7760,6 +7769,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7760,6 +7770,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->pageInfoBarSlot, infoBarRow);
      win->pageInfoBarSlot->dy = infoBarDy;
  
@@ -857,7 +1110,7 @@ index 5a7b9a4..89516d2 100644
      int sidebarDxApplied = 0;
      if (sidebarVisible) {
          if (sidebarDx > 0) {
-@@ -7782,9 +7796,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7782,9 +7797,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          if (!showColumn || win->sidebarDx <= sidebarDxApplied) win->sidebarDx = sidebarDxApplied;
      }
  
@@ -867,7 +1120,7 @@ index 5a7b9a4..89516d2 100644
      // the bottom panel takes what the top and middle ones leave
      int nPanels = middleVisible ? 3 : 2;
      int tocDy = 0;
-@@ -7828,6 +7839,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7828,6 +7840,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->sidebarSplitter, laySidebar);
      SetVis(win->aiChatSplitter, aiChatVisible);
      SetVis(win->aiChatSlot, aiChatVisible);
@@ -882,7 +1135,7 @@ index 5a7b9a4..89516d2 100644
  
      win->sidebarTopSlot->dx = sidebarDxApplied;
      win->sidebarTopSlot->dy = tocDy;
-@@ -7850,7 +7869,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7850,7 +7870,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
               updateToolbars && showCaption && !capTwoRow && !vertical);
      BindSlot(win->capTabsRow2, win->tabsCtrl ? win->tabsCtrl->hwnd : nullptr, &dh,
               updateToolbars && capTwoRow && capHasFileTabs);
@@ -892,7 +1145,7 @@ index 5a7b9a4..89516d2 100644
      BindSlot(win->toolbarBottomSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && toolbarBottom);
      BindSlot(win->sigBarSlot, hwndSigBar, &dh, showSigBar);
      BindSlot(win->pageInfoBarSlot, hwndInfoBar, &dh, infoBarRow);
-@@ -7865,6 +7885,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7865,6 +7886,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      BindSlot(win->favoritesTabSlot, win->favoritesTabPanel->hwnd, &dh, favAsTab);
      bool splitChanged = curState.splitVisible || (win->hwndSplit && HwndIsVisible(win->hwndSplit));
      BindSlot(win->canvasSlot, win->hwndCanvas, &dh, !discardCanvasBits && !splitChanged);
@@ -903,7 +1156,7 @@ index 5a7b9a4..89516d2 100644
      BindSlot(win->aiChatSlot, win->hwndAiChatBox, &dh, aiChatVisible);
  
      win->chromeLayout->Layout(Tight({rc.dx, rc.dy}));
-@@ -7877,7 +7901,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7877,7 +7902,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          win->tabColumnSlot,     win->tabsSlot,          win->menuSlot,          win->toolbarTopSlot,
          win->toolbarBottomSlot, win->capMenuSlot,       win->capTabsRow1,       win->capTabsRow2,
          win->sidebarTopSlot,    win->sidebarMiddleSlot, win->sidebarBottomSlot, win->favoritesTabSlot,
@@ -912,7 +1165,7 @@ index 5a7b9a4..89516d2 100644
      for (HwndSlot* s : chromeSlots) {
          ClearSlotDefer(s);
      }
-@@ -7893,10 +7917,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7893,10 +7918,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      // separately (see PositionOverlayToolbar below); don't touch its visibility
      // here so a relayout doesn't flash it on/off
      if (updateToolbars && !win->isToolbarOverlay) {
@@ -927,7 +1180,7 @@ index 5a7b9a4..89516d2 100644
      SigBarSetVisible(win, showSigBar);
      if (showSigBar) {
          SigBarUpdate(win);
-@@ -8109,6 +8136,7 @@ static void FrameUpdateUi(MainWindow* win) {
+@@ -8109,6 +8137,7 @@ static void FrameUpdateUi(MainWindow* win) {
      }
      if (ui.toolbarDirty) {
          ui.toolbarDirty = false;
@@ -935,7 +1188,7 @@ index 5a7b9a4..89516d2 100644
          if (win->hwndToolbar) {
              RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
          }
-@@ -14013,6 +14041,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+@@ -14013,6 +14042,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
      gfx.FillPath(&br, &path);
  }
  
@@ -954,7 +1207,7 @@ index 5a7b9a4..89516d2 100644
  static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      int button = bi->id;
      if (!bi->visible) {
-@@ -14036,7 +14076,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14036,7 +14077,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
  
      if (isSysButton) {
@@ -963,7 +1216,7 @@ index 5a7b9a4..89516d2 100644
          SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
          gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
-@@ -14077,7 +14117,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14077,7 +14118,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          } else if (isClose && (isHot || isPushed)) {
              iconCol = kColWhite;
          } else {
@@ -972,7 +1225,7 @@ index 5a7b9a4..89516d2 100644
          }
  
          // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
-@@ -14096,7 +14136,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14096,7 +14137,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          int iconPx = DpiScale(kCaptionGlyphDip);
          DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
      } else if (button == CB_MENU) {
@@ -981,7 +1234,7 @@ index 5a7b9a4..89516d2 100644
          gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
          if (win->isMenuOpen) {
-@@ -14110,14 +14150,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14110,14 +14151,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          }
  
          if (buttonRGB != 1) {
@@ -999,7 +1252,7 @@ index 5a7b9a4..89516d2 100644
          u8 r, g, b;
          UnpackColor(c, r, g, b);
          float width = floorf((float)rc.dy / 8.0f);
-@@ -14127,7 +14167,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14127,7 +14168,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
              gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
          }
      } else if (button == CB_SYSTEM_MENU) {
@@ -1008,7 +1261,7 @@ index 5a7b9a4..89516d2 100644
          gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
          int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
          int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
-@@ -14287,7 +14327,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14287,7 +14328,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  SetLayout(memDC, 0);
              }
              {
@@ -1017,7 +1270,7 @@ index 5a7b9a4..89516d2 100644
                  RECT rcFill = ToRECT(captionArea);
                  HdcFillRect(memDC, ToRect(rcFill), brCap);
                  DeleteObject(brCap);
-@@ -14304,7 +14344,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14304,7 +14345,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  title.dx -= 2 * pad;
                  if (!title.IsEmpty()) {
                      SetBkMode(memDC, TRANSPARENT);
@@ -1026,7 +1279,7 @@ index 5a7b9a4..89516d2 100644
                      uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                      if (isRtl) {
                          flags |= DT_RIGHT | DT_RTLREADING;
-@@ -14730,7 +14770,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14730,7 +14771,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
          Rect rc = HwndClientRect(hwnd);
          DoubleBuffer buffer(hwnd, rc);
          HDC memDC = buffer.GetDC();
@@ -1035,7 +1288,7 @@ index 5a7b9a4..89516d2 100644
          HdcFillRect(memDC, rc, bg);
          DeleteObject(bg);
          for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
-@@ -14772,7 +14812,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14772,7 +14813,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  
@@ -2023,10 +2276,144 @@ index 3cc086b..357f71b 100644
                  PaintVirtTree(vroot, hdc, clientRc, bgCol);
                  if (rowDy) {
 diff --git a/src/shared/MeasurementToolbarCommon.cpp b/src/shared/MeasurementToolbarCommon.cpp
-index c61192e..8fcec7c 100644
+index c61192e..12c1dde 100644
 --- a/src/shared/MeasurementToolbarCommon.cpp
 +++ b/src/shared/MeasurementToolbarCommon.cpp
-@@ -260,6 +260,40 @@ void LoadMeasurements(MeasurementState* bar, FileState* fs, int pages) {
+@@ -172,6 +172,122 @@ bool SetScalePreset(MeasurementState* bar, int index, double defaultScale) {
+     return true;
+ }
+ 
++PageMeasurementScale MeasurementScaleForPage(MeasurementState* bar, int pageNo) {
++    for (const auto& p : bar->pageScales)
++        if (p.pageNo == pageNo) return p;
++    return {pageNo, bar->scale, bar->unit}; // legacy document-wide calibration
++}
++
++static bool ValidMeasurementUnit(Str unit) {
++    return len(unit) > 0 && len(unit) <= 32 && !str::Contains(unit, StrL(",")) &&
++           !str::Contains(unit, StrL(";")) && !str::Contains(unit, StrL("\n")) && !str::Contains(unit, StrL("\r"));
++}
++
++static double MetresPerUnit(Str unit) {
++    if (str::Eq(unit, StrL("m")) || str::Eq(unit, StrL("м"))) return 1;
++    if (str::Eq(unit, StrL("cm")) || str::Eq(unit, StrL("см"))) return 0.01;
++    if (str::Eq(unit, StrL("mm")) || str::Eq(unit, StrL("мм"))) return 0.001;
++    if (str::Eq(unit, StrL("km")) || str::Eq(unit, StrL("км"))) return 1000;
++    if (str::Eq(unit, StrL("ft"))) return 0.3048;
++    if (str::Eq(unit, StrL("in"))) return 0.0254;
++    return 0; // unknown or uncalibrated points: never convert implicitly
++}
++
++double MeasurementUnitConversion(Str from, Str to) {
++    if (str::Eq(from, to)) return 1;
++    double a = MetresPerUnit(from), b = MetresPerUnit(to);
++    return a > 0 && b > 0 ? a / b : 0;
++}
++
++bool SetPageMeasurementScale(MeasurementState* bar, int pageNo, double scale, Str unit) {
++    if (pageNo < 1 || !isfinite(scale) || scale <= 0 || scale > FLT_MAX || (float)scale == 0 ||
++        !ValidMeasurementUnit(unit)) return false;
++    auto old = MeasurementScaleForPage(bar, pageNo);
++    double conversion = MeasurementUnitConversion(old.unit, unit);
++    // Volume depths are stored in the calibration unit. Convert existing ones
++    // atomically; an unknown unit cannot silently relabel a physical depth.
++    for (auto& m : bar->done) {
++        if (m.pageNo != pageNo || m.tool != MeasureTool::Volume) continue;
++        double d = m.depth * conversion;
++        if (!(d > 0 && d <= FLT_MAX && (float)d > 0)) return false;
++    }
++    for (auto& m : bar->done)
++        if (m.pageNo == pageNo && m.tool == MeasureTool::Volume) m.depth = (float)(m.depth * conversion);
++    for (auto& p : bar->pageScales) {
++        if (p.pageNo != pageNo) continue;
++        p.scale = scale;
++        str::ReplaceWithCopy(&p.unit, unit);
++        return true;
++    }
++    VecAppend(bar->pageScales, {pageNo, scale, str::Dup(unit)});
++    return true;
++}
++
++static const char* kDisplayUnits[] = {"", "m", "cm", "mm", "ft", "in"};
++void ListMeasurementDisplayUnits(StrVec& items) {
++    items.Append(Tr("As calibrated"));
++    for (int i = 1; i < dimofi(kDisplayUnits); ++i) items.Append(Str(kDisplayUnits[i]));
++}
++
++PageMeasurementScale MeasurementDisplayScale(MeasurementState* bar, int pageNo) {
++    auto p = MeasurementScaleForPage(bar, pageNo);
++    if (bar->displayUnit > 0 && bar->displayUnit < dimofi(kDisplayUnits)) {
++        Str target = Str(kDisplayUnits[bar->displayUnit]);
++        double factor = MeasurementUnitConversion(p.unit, target);
++        if (factor > 0) {
++            p.scale *= factor;
++            p.unit = target;
++        }
++    }
++    return p;
++}
++
++TempStr MeasurementNumberTemp(MeasurementState* bar, double value) {
++    switch (bar->precision) {
++        case 0: return fmt("%.0f", value);
++        case 1: return fmt("%.1f", value);
++        case 3: return fmt("%.3f", value);
++        case 4: return fmt("%.4f", value);
++        case 5: return fmt("%.5f", value);
++        case 6: return fmt("%.6f", value);
++        default: return fmt("%.2f", value);
++    }
++}
++
++void LoadPageMeasurementScales(MeasurementState* bar, FileState* fs, int pages) {
++    if (!fs || !len(fs->measurementPageScales)) return;
++    StrVec records;
++    Split(&records, fs->measurementPageScales, StrL(";"), true);
++    if (!len(records)) return;
++    int precision = 2, displayUnit = 0;
++    if (!str::IsNull(str::Parse(records[0], "%d,%d%$", &precision, &displayUnit))) {
++        if (precision >= 0 && precision <= 6) bar->precision = precision;
++        if (displayUnit >= 0 && displayUnit < dimofi(kDisplayUnits)) bar->displayUnit = displayUnit;
++    }
++    for (int i = 1; i < len(records); ++i) {
++        StrVec fields;
++        Split(&fields, records[i], StrL(","));
++        int page = 0;
++        float ratio = 0;
++        if (len(fields) != 3 || str::IsNull(str::Parse(fields[0], "%d%$", &page)) ||
++            str::IsNull(str::Parse(fields[1], "%f%$", &ratio)) || page < 1 || page > pages ||
++            !isfinite(ratio) || ratio <= 0 || !ValidMeasurementUnit(fields[2])) continue;
++        // Load before the measurements themselves, so stored volume depths
++        // aren't converted a second time.
++        SetPageMeasurementScale(bar, page, ratio, fields[2]);
++    }
++}
++
++void SavePageMeasurementScales(MeasurementState* bar, FileState* fs) {
++    if (!fs) return;
++    str::Builder out;
++    out.Append(fmt("%d,%d", bar->precision, bar->displayUnit));
++    for (const auto& p : bar->pageScales)
++        out.Append(fmt(";%d,%.9g,%s", p.pageNo, p.scale, p.unit));
++    str::ReplaceWithCopy(&fs->measurementPageScales, ToStr(out));
++    ScheduleSaveSettings();
++}
++
+ static double PolygonValue(MeasureTool tool, const PointF* pts, int n, double scale, double depth) {
+     double sum = 0;
+     for (int i = 0; i < n; i++) {
+@@ -196,6 +312,10 @@ bool AddMeasurementPoint(MeasurementState* bar, int pageNo, PointF p, double tol
+         if (m.tool == MeasureTool::Volume) {
+             double d = 0;
+             if (!EvalLength(depth, &d) || !isfinite(d) || d <= 0 || d > FLT_MAX || (float)d == 0) return false;
++            auto raw = MeasurementScaleForPage(bar, pageNo);
++            auto shown = MeasurementDisplayScale(bar, pageNo);
++            d /= MeasurementUnitConversion(raw.unit, shown.unit);
++            if (!isfinite(d) || d > FLT_MAX || (float)d == 0) return false;
+             m.depth = (float)d;
+         }
+     }
+@@ -260,10 +380,43 @@ void LoadMeasurements(MeasurementState* bar, FileState* fs, int pages) {
      }
  }
  
@@ -2067,7 +2454,11 @@ index c61192e..8fcec7c 100644
  TempStr MeasurementsCsvTemp(MeasurementState* bar) {
      str::Builder out;
      out.Append(StrL("\xEF\xBB\xBFpage,type,value,unit,depth\r\n"));
-@@ -271,21 +305,10 @@ TempStr MeasurementsCsvTemp(MeasurementState* bar) {
+-    double s = bar->scale;
+     const char* names[] = {"length", "area", "radius", "guide", "calibrate", "polygon", "perimeter", "volume", "count"};
+     for (auto& m : bar->done) {
+         out.Append(fmt("%d,%s,", m.pageNo, Str(names[(int)m.tool])));
+@@ -271,24 +424,14 @@ TempStr MeasurementsCsvTemp(MeasurementState* bar) {
              out.Append(StrL("1,,\r\n"));
              continue;
          }
@@ -2086,17 +2477,141 @@ index c61192e..8fcec7c 100644
 -                continue;
 -            }
 -            v *= s;
-+        if (!MeasurementValue(m, s, &v)) {
++        auto pageScale = MeasurementScaleForPage(bar, m.pageNo);
++        if (!MeasurementValue(m, pageScale.scale, &v)) {
 +            out.Append(StrL(",,\r\n"));
 +            continue;
          }
          out.Append(fmt("%.9g,\"", v));
-         Str unit = bar->unit;
+-        Str unit = bar->unit;
++        Str unit = pageScale.unit;
+         str::TrimWsBoth(unit);
+         if (len(unit) && strchr("=+-@", unit.s[0])) out.AppendChar('\'');
+         out.Append(str::ReplaceTemp(unit, StrL("\""), StrL("\"\"")));
+@@ -302,16 +445,19 @@ TempStr MeasurementsCsvTemp(MeasurementState* bar) {
+ }
+ 
+ TempStr MeasurementTextTemp(MeasurementState* bar, const Measurement& m, int n, const PointF* pts) {
+-    double s = bar->scale;
+-    Str u = bar->unit;
++    auto calibrated = MeasurementScaleForPage(bar, m.pageNo);
++    auto shown = MeasurementDisplayScale(bar, m.pageNo);
++    double s = shown.scale;
++    Str u = shown.unit;
++    auto number = [&](double v) { return MeasurementNumberTemp(bar, v); };
+     if (m.tool == MeasureTool::Count) return fmt("#%d", m.number);
+     if (IsPolygonTool(m.tool)) {
+         if (n < 3) return {};
+-        double v = PolygonValue(m.tool, pts, n, s, m.depth);
++        double v = PolygonValue(m.tool, pts, n, s, m.depth * MeasurementUnitConversion(calibrated.unit, u));
+         const char* suffix = m.tool == MeasureTool::Volume    ? "\xC2\xB3"
+                              : m.tool == MeasureTool::Polygon ? "\xC2\xB2"
+                                                               : "";
+-        return fmt("%.5g %s%s", v, u, Str(suffix));
++        return fmt("%s %s%s", number(v), u, Str(suffix));
+     }
+     // nothing to say yet about a measurement whose points are the same
+     if (n < 2 || Dist(pts[0], pts[1]) <= 0) {
+@@ -322,12 +468,12 @@ TempStr MeasurementTextTemp(MeasurementState* bar, const Measurement& m, int n,
+         case MeasureTool::Calibrate: {
+             double dx = fabs((double)pts[1].x - pts[0].x) * s;
+             double dy = fabs((double)pts[1].y - pts[0].y) * s;
+-            return fmt("%.4g %s (x %.4g, y %.4g)", Dist(pts[0], pts[1]) * s, u, dx, dy);
++            return fmt("%s %s (x %s, y %s)", number(Dist(pts[0], pts[1]) * s), u, number(dx), number(dy));
+         }
+         case MeasureTool::Area: {
+             double dx = fabs((double)pts[1].x - pts[0].x) * s;
+             double dy = fabs((double)pts[1].y - pts[0].y) * s;
+-            return fmt("%.4g \xC3\x97 %.4g = %.4g %s\xC2\xB2", dx, dy, dx * dy, u);
++            return fmt("%s \xC3\x97 %s = %s %s\xC2\xB2", number(dx), number(dy), number(dx * dy), u);
+         }
+         case MeasureTool::Radius: {
+             PointF c;
+@@ -335,7 +481,7 @@ TempStr MeasurementTextTemp(MeasurementState* bar, const Measurement& m, int n,
+             if (n < 3 || !Circle(pts[0], pts[1], pts[2], &c, &r)) {
+                 return {};
+             }
+-            return fmt("R %.4g %s", r * s, u);
++            return fmt("R %s %s", number(r * s), u);
+         }
+         default:
+             return {};
+@@ -434,7 +580,7 @@ bool EraseAt(MeasurementState* bar, DisplayModel* dm, int pageNo, Point pt) {
+ 
+ // state: "show=1 page=1 complete=1 count=2 scale=.. length=.. area=.. radius=.. unit=m x=.. y=.."
+ // length / area / radius are of the measurement being made, else the last one
+-TempStr MeasurementTestStateTemp(MeasurementState* bar) {
++TempStr MeasurementTestStateTemp(MeasurementState* bar, int activePage) {
+     const Measurement* m = nullptr;
+     bool inProgress = bar->nPts > 0;
+     if (inProgress) {
+@@ -446,20 +592,21 @@ TempStr MeasurementTestStateTemp(MeasurementState* bar) {
+     }
+     double lengthV = 0, area = 0, radius = 0;
+     int page = 0;
++    PageMeasurementScale p = MeasurementScaleForPage(bar, m ? m->pageNo : activePage);
+     if (m) {
+         PointF pts[kMaxMeasurePoints];
+         int n = MeasurementPoints(bar, *m, inProgress, pts);
+         page = m->pageNo;
+         if (n >= 2) {
+-            lengthV = Dist(pts[0], pts[1]) * bar->scale;
+-            area = fabs(((double)pts[1].x - pts[0].x) * ((double)pts[1].y - pts[0].y)) * bar->scale * bar->scale;
++            lengthV = Dist(pts[0], pts[1]) * p.scale;
++            area = fabs(((double)pts[1].x - pts[0].x) * ((double)pts[1].y - pts[0].y)) * p.scale * p.scale;
+         }
+         PointF c;
+         if (n >= 3 && Circle(pts[0], pts[1], pts[2], &c, &radius)) {
+-            radius *= bar->scale;
++            radius *= p.scale;
+         }
+     }
+     return fmt("show=1 page=%d complete=%d count=%d scale=%.9g length=%.9g area=%.9g radius=%.9g unit=%s x=%.6g y=%.6g",
+-               page, inProgress ? 0 : 1, len(bar->done), bar->scale, lengthV, area, radius, bar->unit, bar->lastPt.x,
++               page, inProgress ? 0 : 1, len(bar->done), p.scale, lengthV, area, radius, p.unit, bar->lastPt.x,
+                bar->lastPt.y);
+ }
 diff --git a/src/shared/MeasurementToolbarCommon.h b/src/shared/MeasurementToolbarCommon.h
-index c404dd6..77e8c25 100644
+index c404dd6..bc7be0b 100644
 --- a/src/shared/MeasurementToolbarCommon.h
 +++ b/src/shared/MeasurementToolbarCommon.h
-@@ -67,6 +67,13 @@ bool SetScalePreset(MeasurementState*, int index, double defaultScale);
+@@ -37,6 +37,12 @@ struct Measurement {
+     PointF pts[kMaxMeasurePoints];
+ };
+ 
++struct PageMeasurementScale {
++    int pageNo = 0;
++    double scale = 1;
++    Str unit;
++};
++
+ // what the Measure window knows apart from its controls
+ struct MeasurementState {
+     MeasureTool tool = MeasureTool::Length;
+@@ -59,14 +65,36 @@ struct MeasurementState {
+ 
+     double scale = 1;
+     Str unit;
++    Vec<PageMeasurementScale> pageScales;
++    int precision = 2;
++    int displayUnit = 0;
++    ~MeasurementState() {
++        for (auto& p : pageScales) str::Free(p.unit);
++    }
+ };
+ 
++PageMeasurementScale MeasurementScaleForPage(MeasurementState*, int pageNo);
++bool SetPageMeasurementScale(MeasurementState*, int pageNo, double scale, Str unit);
++void LoadPageMeasurementScales(MeasurementState*, FileState*, int pages);
++void SavePageMeasurementScales(MeasurementState*, FileState*);
++void ListMeasurementDisplayUnits(StrVec&);
++PageMeasurementScale MeasurementDisplayScale(MeasurementState*, int pageNo);
++double MeasurementUnitConversion(Str from, Str to);
++TempStr MeasurementNumberTemp(MeasurementState*, double value);
++
+ bool IsPolygonTool(MeasureTool);
+ void ListScalePresets(StrVec&);
+ bool SetScalePreset(MeasurementState*, int index, double defaultScale);
  void LoadMeasurements(MeasurementState*, FileState*, int pages);
  void SaveMeasurements(MeasurementState*, FileState*);
  bool AddMeasurementPoint(MeasurementState*, int pageNo, PointF p, double tolerance, Str depth);
@@ -2110,3 +2625,9 @@ index c404dd6..77e8c25 100644
  TempStr MeasurementsCsvTemp(MeasurementState*);
  int PointsNeeded(MeasureTool tool);
  double Dist(PointF a, PointF b);
+@@ -76,4 +104,4 @@ bool EvalLength(Str text, double* out);
+ TempStr MeasurementTextTemp(MeasurementState* bar, const Measurement& m, int n, const PointF* pts);
+ double ScreenToPageDist(DisplayModel* dm, int pageNo, Point pt, int px);
+ bool EraseAt(MeasurementState* bar, DisplayModel* dm, int pageNo, Point pt);
+-TempStr MeasurementTestStateTemp(MeasurementState* bar);
++TempStr MeasurementTestStateTemp(MeasurementState* bar, int activePage = 0);

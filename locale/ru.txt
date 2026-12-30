@@ -168,13 +168,28 @@ ru:Журнал
 ru:Параметры
 :Measurements: %d (all pages)
 ru:Замеров: %d (весь PDF)
-:Length total: %.8g %s
-ru:Длины: %.8g %s
-:Perimeter total: %.8g %s
-ru:Периметры: %.8g %s
-:Area total: %.8g %s²
-ru:Площади: %.8g %s²
-:Totals at the current scale
-ru:Итоги при текущем масштабе
+:Length total: %s %s
+ru:Длины: %s %s
+:Perimeter total: %s %s
+ru:Периметры: %s %s
+:Area total: %s %s²
+ru:Площади: %s %s²
+:Totals use each sheet's scale
+ru:Итоги по масштабам листов
 :Go to sheet
 ru:Перейти к листу
+
+:Other units excluded: %d
+ru:Исключено из итогов: %d (единицы)
+:Scale (sheet %d):
+ru:Масштаб (л. %d):
+:Calibration unit:
+ru:Ед. калибр.:
+:Result units:
+ru:Ед. результата:
+:Decimal places:
+ru:Знаков после запятой:
+:As calibrated
+ru:По калибровке
+:Invalid calibration or incompatible volume units.
+ru:Ошибка калибровки или единиц объёма.

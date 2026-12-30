@@ -39,3 +39,22 @@ for(let obj of ['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 
 const pos=pdf.length
 pdf+='xref\n0 6\n0000000000 65535 f \n'+offset.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+pos+'\n%%EOF\n'
 require('fs').writeFileSync('Site-plan.pdf',pdf)
+
+// A separate two-page PDF uses identical geometry but different printed scales.
+const secondStream=stream.replace('SITE PLAN     1:500','SITE PLAN     1:100').replace('A-01      |      01 / 01','A-02      |      02 / 02')
+const firstStream=stream.replace('01 / 01','01 / 02')
+let multi='%PDF-1.4\n', offsets=[]
+for (const obj of [
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1400 760] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>',
+  '<< /Length '+firstStream.length+' >>\nstream\n'+firstStream+'endstream',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 1400 760] /Contents 7 0 R /Resources << /Font << /F 5 0 R >> >> >>',
+  '<< /Length '+secondStream.length+' >>\nstream\n'+secondStream+'endstream'
+]) {
+  offsets.push(multi.length); multi+=offsets.length+' 0 obj\n'+obj+'\nendobj\n'
+}
+const xref=multi.length
+multi+='xref\n0 8\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'
+require('fs').writeFileSync('Multi-scale.pdf',multi)

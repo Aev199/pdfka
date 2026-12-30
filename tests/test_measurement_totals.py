@@ -15,13 +15,34 @@ def section(text, start, end):
 fixture = r'''
 #include <cmath>
 #include <cassert>
+#include <cfloat>
+#include <string>
+#include <vector>
+using Str = std::string;
+template<class T> using Vec = std::vector<T>;
+using StrVec = std::vector<Str>;
+template<class T> int len(const T& v){return (int)v.size();}
+template<class T> void VecAppend(Vec<T>& v,const T& x){v.push_back(x);}
+#define StrL(s) Str(s)
+#define dimofi(x) (int)(sizeof(x)/sizeof(x[0]))
+namespace str {
+   bool Eq(Str a, Str b){return a==b;}
+   bool Contains(Str a,Str b){return a.find(b)!=Str::npos;}
+   void ReplaceWithCopy(Str* a,Str b){*a=b;}
+   Str Dup(Str a){return a;}
+   void Free(Str){}
+}
+Str Tr(const char* s){return s;}
 using std::isfinite;
 struct PointF { float x=0,y=0; PointF() = default; PointF(float a,float b):x(a),y(b){} };
 '''
 fixture += section(header, 'enum class MeasureTool', 'constexpr double kPointsPerInch')
-fixture += section(header, 'struct Measurement {', '// what the Measure window')
+fixture += section(header, 'struct Measurement {', 'PageMeasurementScale MeasurementScaleForPage(')
 fixture += section(header, 'struct MeasurementTotals {', 'TempStr MeasurementsCsvTemp')
 fixture += section(code, 'bool IsPolygonTool(', 'struct ScalePreset') + section(code, 'double Dist(', '// the points of m')
+fixture += section(code, 'PageMeasurementScale MeasurementScaleForPage(', 'void ListMeasurementDisplayUnits(')
+# The app uses StrVec::Append rather than the standard vector in this one UI helper.
+fixture += section(code, 'PageMeasurementScale MeasurementDisplayScale(', 'TempStr MeasurementNumberTemp(')
 fixture += section(code, 'static double PolygonValue(', '// Close a polygon')
 fixture += section(code, 'bool MeasurementValue(', 'TempStr MeasurementsCsvTemp')
 fixture += r'''
@@ -42,6 +63,34 @@ int main() {
     auto calibrate=length; calibrate.tool=MeasureTool::Calibrate;
     auto count=make(MeasureTool::Count,1,{{0,0}});
     auto incomplete=length; incomplete.n=1;
+    MeasurementState state;
+    state.scale=1; state.unit="pt";
+    assert(SetPageMeasurementScale(&state,1,0.5,"m"));
+    assert(SetPageMeasurementScale(&state,2,20,"cm"));
+    assert(MeasurementScaleForPage(&state,1).scale==0.5);
+    assert(MeasurementScaleForPage(&state,2).scale==20);
+    assert(MeasurementScaleForPage(&state,3).unit=="pt");
+    state.displayUnit=3; // mm
+    assert(MeasurementDisplayScale(&state,1).scale==500);
+    assert(MeasurementDisplayScale(&state,2).scale==200);
+    assert(MeasurementDisplayScale(&state,3).unit=="pt");
+    assert(MeasurementUnitConversion("pt","m")==0);
+    assert(MeasurementUnitConversion("cm","m")==0.01);
+    MeasurementTotals mixed;
+    for (auto m: {length,length2,area,poly,perimeter}) {
+        auto p=MeasurementScaleForPage(&state,m.pageNo);
+        AddMeasurementTotal(mixed,m,p.scale*MeasurementUnitConversion(p.unit,"m"));
+    }
+    assert(std::abs(mixed.length-3.9)<1e-9);
+    assert(std::abs(mixed.perimeter-7)<1e-9);
+    assert(std::abs(mixed.area-3.48)<1e-9);
+    state.done.push_back(volume);
+    assert(SetPageMeasurementScale(&state,1,50,"cm"));
+    assert(state.done[0].depth==300);
+    assert(!SetPageMeasurementScale(&state,1,1,"pt"));
+    assert(MeasurementScaleForPage(&state,1).unit=="cm");
+    assert(!SetPageMeasurementScale(&state,2,0,"m"));
+    assert(!SetPageMeasurementScale(&state,2,1,"bad;unit"));
     for (double scale: {1., 2., 0.5}) {
         MeasurementTotals totals;
         for (auto m: {length,length2,area,poly,perimeter,volume,radius,guide,calibrate,count,incomplete})
@@ -67,4 +116,4 @@ with tempfile.TemporaryDirectory() as tmp:
     source.write_text(fixture)
     subprocess.run([compiler,'-std=c++17',str(source),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
-print('PASS: length, perimeter and area totals, scale changes, distinct pages, excluded tools')
+print('PASS: length, perimeter and area totals, scale changes, independent page scales, mixed-unit totals, display conversion and volume depth, excluded tools')
