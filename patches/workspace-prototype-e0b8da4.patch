@@ -23,7 +23,7 @@ index 6c23307..e850185 100644
      "ContentSha1",
      Str,
 diff --git a/src/Canvas.cpp b/src/Canvas.cpp
-index e37f11b..4961fb5 100644
+index e37f11b..6752c71 100644
 --- a/src/Canvas.cpp
 +++ b/src/Canvas.cpp
 @@ -4148,9 +4148,15 @@ static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM l
@@ -44,7 +44,7 @@ index e37f11b..4961fb5 100644
          return 0;
      }
      wp = MaybeInvertWheel(wp);
-@@ -5151,6 +5157,17 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5151,10 +5157,22 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MOUSEMOVE:
@@ -62,7 +62,12 @@ index e37f11b..4961fb5 100644
              OnMouseMove(win, x, y, wp);
              return 0;
  
-@@ -5176,6 +5193,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+         case WM_MOUSELEAVE:
++            MeasurementClearHover(win);
+             win->annotationUnderCursor = nullptr;
+             // the link tip is topmost and doesn't hide itself: a window that
+             // comes up under the pointer would leave it on top (#6687)
+@@ -5176,6 +5194,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_CAPTURECHANGED:
@@ -70,7 +75,7 @@ index e37f11b..4961fb5 100644
              ReadingBarCancelDrag(win);
              LaserTrailOnCaptureChanged(win, (HWND)lp);
              ContentEditOnCaptureChanged(win);
-@@ -5186,7 +5204,22 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5186,7 +5205,23 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              OnMouseLeftButtonDblClk(win, x, y, wp);
              return 0;
  
@@ -82,6 +87,7 @@ index e37f11b..4961fb5 100644
 +            break;
 +
          case WM_MBUTTONDOWN:
++            MeasurementClearHover(win);
 +            if (win->hwndWorkspace && HwndIsVisible(win->hwndWorkspace) && win->mouseAction == MouseAction::None) {
 +                if (GetCapture() || (wp & (MK_LBUTTON | MK_RBUTTON))) return 0;
 +                ReadingAutoScrollStop(win);
@@ -93,7 +99,7 @@ index e37f11b..4961fb5 100644
              // drive auto-scroll from a high-frequency timer (with fractional-pixel
              // accumulation in the handler) so it's smooth, not choppy (issue #2693)
              // TODO: Create window that shows location of initial click for reference
-@@ -5199,6 +5232,11 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5199,10 +5234,16 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MBUTTONUP:
@@ -105,6 +111,23 @@ index e37f11b..4961fb5 100644
              OnMouseMiddleButtonUp(win, wp);
              return 0;
  
+         case WM_RBUTTONDOWN:
++            MeasurementClearHover(win);
+             OnMouseRightButtonDown(win, x, y);
+             return 0;
+ 
+@@ -5223,9 +5264,11 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+             return 0;
+ 
+         case WM_MOUSEWHEEL:
++            MeasurementClearHover(win);
+             return CanvasOnMouseWheel(win, msg, wp, lp);
+ 
+         case WM_MOUSEHWHEEL:
++            MeasurementClearHover(win);
+             return CanvasOnMouseHWheel(win, msg, wp, lp);
+ 
+         case WM_SETCURSOR:
 diff --git a/src/HomePage.cpp b/src/HomePage.cpp
 index 9f01407..5a1ecb5 100644
 --- a/src/HomePage.cpp
@@ -322,7 +345,7 @@ index 7dbfd82..a48e7e4 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..4d96f34 100644
+index a2a7c81..7b5110a 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -333,8 +356,11 @@ index a2a7c81..4d96f34 100644
  #include "gui/VirtCtrl.h"
  #include "Settings.h"
  #include "AppSettings.h"
-@@ -32,6 +33,9 @@
+@@ -30,8 +31,12 @@
+ #include "Theme.h"
+ #include "AnnotPlacement.h"
  #include "MeasurementToolbarCommon.h"
++#include "MeasurementSnap.h"
  #include "MeasurementToolbar.h"
  
 +bool PdfkaMeasurementFits(int width, int height);
@@ -343,7 +369,7 @@ index a2a7c81..4d96f34 100644
  // The Measure window: pick a tool, then click points on the page. Points are
  // kept in page coordinates, so zooming, scrolling or rotating between clicks
  // doesn't move them, and finished measurements stay on the page, labeled,
-@@ -46,12 +50,55 @@
+@@ -46,12 +51,60 @@
  // Clicks snap to the ends and corners of the page's vector lines.
  // Ctrl + click deletes a measurement.
  
@@ -368,6 +394,11 @@ index a2a7c81..4d96f34 100644
 +    VirtText* scaleLabel = nullptr;
 +    VirtText* totalsNote = nullptr;
 +    int scalePageNo = 1;
++    MeasurementSnapIndex snapIndex;
++    MeasurementSnapResult snapMarker;
++    int snapMarkerPage = 0;
++    void SnapChanged();
++    void ClearSnapMarker() { snapMarker = {}; snapMarkerPage = 0; }
 +    void SyncPage(int pageNo);
 +    void ChooseDisplay();
 +    bool ApplyPageScale(double ratio, Str units);
@@ -399,7 +430,7 @@ index a2a7c81..4d96f34 100644
      void Export(VirtMouseEvent*) { SaveDataToFile(hwnd, StrL("measurements.csv"), MeasurementsCsvTemp(this)); }
      Edit* knownLength = nullptr;
      Edit* unitEdit = nullptr;
-@@ -65,8 +112,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+@@ -65,8 +118,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
@@ -410,7 +441,7 @@ index a2a7c81..4d96f34 100644
      void Update();
      void Calibrate(VirtMouseEvent* = nullptr);
      void Clear(VirtMouseEvent* = nullptr);
-@@ -90,10 +139,90 @@ void MeasurementToolbar::SaveScale() {
+@@ -90,10 +145,90 @@ void MeasurementToolbar::SaveScale() {
      if (!fs) {
          return;
      }
@@ -505,7 +536,7 @@ index a2a7c81..4d96f34 100644
  }
  
  void MeasurementToolbar::Update() {
-@@ -107,12 +236,16 @@ void MeasurementToolbar::Update() {
+@@ -107,12 +242,16 @@ void MeasurementToolbar::Update() {
          text = MeasurementTextTemp(this, cur, n, pts);
      } else if (tool == MeasureTool::Calibrate && haveCalib) {
          text = MeasurementTextTemp(this, calib, 2, calib.pts);
@@ -527,7 +558,7 @@ index a2a7c81..4d96f34 100644
  
      Str st;
      if (IsPolygonTool(tool)) {
-@@ -132,30 +265,97 @@ void MeasurementToolbar::Update() {
+@@ -132,30 +271,99 @@ void MeasurementToolbar::Update() {
          st = Tr("Click the end point on the same page.");
      }
      status->SetText(st);
@@ -571,6 +602,7 @@ index a2a7c81..4d96f34 100644
 +        nPts = 0;
 +        haveHover = false;
 +        haveCalib = false;
++        ClearSnapMarker();
 +    }
 +    scalePageNo = pageNo;
 +    scaleLabel->SetText(fmt(Tr("Scale (sheet %d):").s, pageNo));
@@ -616,6 +648,7 @@ index a2a7c81..4d96f34 100644
      nPts = 0;
      haveHover = false;
 +    haveCalib = false;
++    ClearSnapMarker();
      lengthLabel->SetText(tool == MeasureTool::Volume ? Tr("Depth:") : Tr("Known length:"));
      knownLength->SetIsEnabled(tool == MeasureTool::Calibrate || tool == MeasureTool::Volume);
      unitEdit->SetIsEnabled(tool == MeasureTool::Calibrate);
@@ -630,7 +663,7 @@ index a2a7c81..4d96f34 100644
      Update();
      if (win) {
          HwndSetFocus(win->hwndFrame);
-@@ -180,10 +380,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+@@ -180,10 +388,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
          HwndInvalidate(hwnd);
          return;
      }
@@ -642,7 +675,7 @@ index a2a7c81..4d96f34 100644
      HwndSetFocus(win->hwndFrame);
  }
  
-@@ -197,11 +394,7 @@ void MeasurementToolbar::Clear(VirtMouseEvent*) {
+@@ -197,11 +402,7 @@ void MeasurementToolbar::Clear(VirtMouseEvent*) {
  }
  
  void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
@@ -655,7 +688,7 @@ index a2a7c81..4d96f34 100644
  }
  
  void MeasurementToolbar::OnClose(WindowBase::CloseEvent*) {
-@@ -216,10 +409,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -216,10 +417,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -677,7 +710,7 @@ index a2a7c81..4d96f34 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,14 +436,73 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,14 +444,73 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -754,7 +787,7 @@ index a2a7c81..4d96f34 100644
          table->SetCell(i, 0, label);
      }
      DropDown::CreateArgs ddArgs;
-@@ -256,6 +517,20 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -256,6 +525,20 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      CbSetCurrentSelection(preset, 0);
      preset->onSelectionChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::ChoosePreset>(this);
      table->SetCell(3, 1, preset).alignH = CrossAxisAlign::Stretch;
@@ -775,7 +808,7 @@ index a2a7c81..4d96f34 100644
      mode = new DropDown();
      mode->Create(ddArgs);
      // in MeasureTool order
-@@ -287,10 +562,10 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -287,10 +570,11 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      unitEdit->Create(editArgs);
      table->SetCell(1, 1, knownLength).alignH = CrossAxisAlign::Stretch;
      table->SetCell(2, 1, unitEdit).alignH = CrossAxisAlign::Stretch;
@@ -784,11 +817,12 @@ index a2a7c81..4d96f34 100644
  
      snap = NewDlgCheckbox(hwnd, Tr("&Snap to lines in the drawing"), font, true);
 -    box->AddChild(snap);
++    snap->onStateChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::SnapChanged>(this);
 +    settingsBox->AddChild(snap);
  
      auto* buttons = new HBox();
      buttons->gap = DpiScale(8);
-@@ -300,34 +575,70 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,34 +584,70 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -872,7 +906,7 @@ index a2a7c81..4d96f34 100644
      return true;
  }
  
-@@ -351,18 +662,46 @@ void ToggleMeasurement(MainWindow* win) {
+@@ -351,18 +671,78 @@ void ToggleMeasurement(MainWindow* win) {
      }
  }
  
@@ -911,6 +945,38 @@ index a2a7c81..4d96f34 100644
      win->RedrawCanvas();
  }
  
++void MeasurementToolbar::SnapChanged() {
++    ClearSnapMarker();
++    if (!snap->IsChecked()) {
++        snapIndex.Reset();
++        snapPageNo = 0;
++    }
++    haveHover = false;
++    Update();
++}
++
++void MeasurementClearHover(MainWindow* win) {
++    auto* bar = win ? win->measurementToolbar : nullptr;
++    if (!bar || (!bar->snapMarkerPage && !bar->haveHover)) return;
++    bar->ClearSnapMarker();
++    if (bar->haveHover && bar->nPts) {
++        bar->haveHover = false;
++        bar->Update();
++    } else {
++        bar->haveHover = false;
++        win->RedrawCanvas();
++    }
++}
++
++void MeasurementInvalidateSnap(MainWindow* win) {
++    auto* bar = win ? win->measurementToolbar : nullptr;
++    if (!bar) return;
++    bar->snapIndex.Reset();
++    bar->snapPageNo = 0;
++    bar->ClearSnapMarker();
++    bar->haveHover = false;
++}
++
 +void MeasurementPageChanged(MainWindow* win, int pageNo) {
 +    auto* bar = win ? win->measurementToolbar : nullptr;
 +    if (bar && bar->scalePageNo != pageNo) bar->SyncPage(pageNo);
@@ -919,15 +985,161 @@ index a2a7c81..4d96f34 100644
  // Drops the measurement being clicked; false if there was none.
  bool MeasurementCancel(MainWindow* win) {
      auto* bar = win ? win->measurementToolbar : nullptr;
-@@ -422,6 +761,7 @@ bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
+@@ -371,35 +751,33 @@ bool MeasurementCancel(MainWindow* win) {
+     }
+     bar->nPts = 0;
+     bar->haveHover = false;
++    bar->ClearSnapMarker();
+     bar->Update();
+     return true;
+ }
+ 
+ //--- clicks on the page
+ 
+-// pt (on the screen) as a page point, moved to the nearest line end in reach
+-static PointF SnappedPoint(MeasurementToolbar* bar, DisplayModel* dm, int pageNo, Point pt) {
+-    PointF p = dm->CvtFromScreen(pt, pageNo);
+-    if (!bar->snap->IsChecked()) {
+-        return p;
+-    }
++// Calculate in page coordinates, with a DPI-scaled screen-pixel tolerance.
++// The same query drives both the live marker and the final click.
++static MeasurementSnapResult SnappedPoint(MeasurementToolbar* bar, DisplayModel* dm, int pageNo, Point pt) {
++    PointF p = dm->CvtFromScreen(pt,pageNo);
++    if (!bar->snap->IsChecked()) return {p,MeasurementSnapKind::None};
++    double reach = ScreenToPageDist(dm,pageNo,pt,DpiScale(kSnapPx));
++    if (bar->nPts >= 3 && bar->cur.pageNo == pageNo && IsPolygonTool(bar->cur.tool) &&
++        Dist(p,bar->cur.pts[0]) <= reach) return {bar->cur.pts[0],MeasurementSnapKind::Endpoint};
+     if (bar->snapPageNo != pageNo) {
+         bar->snapPageNo = pageNo;
+-        EngineMupdfPagePathPoints(dm->GetEngine(), pageNo, bar->snapPts);
+-    }
+-    double reach = ScreenToPageDist(dm, pageNo, pt, DpiScale(kSnapPx));
+-    double best = reach * reach;
+-    PointF res = p;
+-    for (PointF q : bar->snapPts) {
+-        double dx = (double)q.x - p.x;
+-        double dy = (double)q.y - p.y;
+-        double d = (dx * dx) + (dy * dy);
+-        if (d <= best) {
+-            best = d;
+-            res = q;
+-        }
++        bar->snapIndex.Reset();
++        if (EngineMupdfPageSnapGeometry(dm->GetEngine(),pageNo,bar->snapIndex.primitives))
++            bar->snapIndex.Build();
+     }
+-    return res;
++    auto result = bar->snapIndex.Find(p,reach);
++    RectF box = dm->GetEngine()->PageMediabox(pageNo);
++    if (result.point.x < box.x || result.point.y < box.y ||
++        result.point.x > box.x + box.dx || result.point.y > box.y + box.dy)
++        return {p,MeasurementSnapKind::None};
++    return result;
+ }
+ 
+ bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
+@@ -422,7 +800,9 @@ bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
          // a measurement stays on the page it started on
          return true;
      }
+-    PointF p = SnappedPoint(bar, dm, pageNo, pt);
 +    if (!bar->nPts && pageNo != bar->scalePageNo) bar->SyncPage(pageNo);
-     PointF p = SnappedPoint(bar, dm, pageNo, pt);
++    PointF p = SnappedPoint(bar, dm, pageNo, pt).point;
++    bar->ClearSnapMarker();
      bar->lastPt = p;
      Str depth = bar->knownLength->GetTextTemp();
-@@ -642,5 +982,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+     if (!AddMeasurementPoint(bar, pageNo, p, ScreenToPageDist(dm, pageNo, pt, DpiScale(kSnapPx)), depth)) {
+@@ -443,10 +823,25 @@ bool MeasurementOnMove(MainWindow* win, Point pt) {
+         return false;
+     }
+     SetCursor(LoadCursorW(nullptr, IDC_CROSS));
+-    if (bar->nPts > 0 && dm->GetPageNoByPoint(pt) == bar->cur.pageNo) {
+-        bar->hover = SnappedPoint(bar, dm, bar->cur.pageNo, pt);
++    TrackMouseLeave(win->hwndCanvas);
++    int pageNo = dm->GetPageNoByPoint(pt);
++    if (pageNo < 1 || (bar->nPts && pageNo != bar->cur.pageNo)) {
++        MeasurementClearHover(win);
++        return true;
++    }
++    auto result = SnappedPoint(bar,dm,pageNo,pt);
++    int markerPage = result.kind == MeasurementSnapKind::None ? 0 : pageNo;
++    bool changed = markerPage != bar->snapMarkerPage ||
++        (markerPage && (result.kind != bar->snapMarker.kind ||
++                         MeasurementSnapIndex::DistanceSquared(result.point,bar->snapMarker.point) != 0));
++    bar->snapMarker = result;
++    bar->snapMarkerPage = markerPage;
++    if (bar->nPts && (!bar->haveHover || MeasurementSnapIndex::DistanceSquared(bar->hover,result.point) != 0)) {
++        bar->hover = result.point;
+         bar->haveHover = true;
+         bar->Update();
++    } else if (changed) {
++        win->RedrawCanvas();
+     }
+     return true;
+ }
+@@ -565,6 +960,33 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+     }
+ }
+ 
++// CAD-like shapes without another toolbar or mode selector. White underlay
++// keeps the marker legible on dark, light and multicolour drawings.
++static void PaintSnapMarker(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx) {
++    int page = bar->snapMarkerPage;
++    auto kind = bar->snapMarker.kind;
++    if (!page || !dm->PageVisible(page) || kind == MeasurementSnapKind::None || !bar->snap->IsChecked()) return;
++    Point at = dm->CvtToScreen(page,bar->snapMarker.point);
++    int r = DpiScale(6);
++    Point pts[4];
++    int n = 4;
++    if (kind == MeasurementSnapKind::Endpoint) {
++        pts[0] = {at.x-r,at.y-r}; pts[1] = {at.x+r,at.y-r};
++        pts[2] = {at.x+r,at.y+r}; pts[3] = {at.x-r,at.y+r};
++    } else if (kind == MeasurementSnapKind::Midpoint) {
++        n = 3;
++        pts[0] = {at.x,at.y-r}; pts[1] = {at.x+r,at.y+r}; pts[2] = {at.x-r,at.y+r};
++    } else {
++        pts[0] = {at.x,at.y-r}; pts[1] = {at.x+r,at.y};
++        pts[2] = {at.x,at.y+r}; pts[3] = {at.x-r,at.y};
++    }
++    Rect clip = dm->CvtToScreen(page,dm->GetEngine()->PageMediabox(page));
++    gfx->PushClip(clip);
++    for (int i = 0; i < n; ++i) gfx->DrawLineAA(pts[i],pts[(i+1)%n],MkRgb(255,255,255),(float)DpiScale(4));
++    for (int i = 0; i < n; ++i) gfx->DrawLineAA(pts[i],pts[(i+1)%n],MkRgb(0,109,105),(float)DpiScale(2));
++    gfx->PopClip();
++}
++
+ void PaintMeasurement(MainWindow* win, Gfx* gfx) {
+     auto* bar = win->measurementToolbar;
+     DisplayModel* dm = win->AsFixed();
+@@ -589,6 +1011,7 @@ void PaintMeasurement(MainWindow* win, Gfx* gfx) {
+     if (bar->nPts > 0) {
+         paint(bar->cur, true);
+     }
++    PaintSnapMarker(bar,dm,gfx);
+ }
+ 
+ //--- for tests
+@@ -612,6 +1035,10 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+             SendMessageW(win->hwndCanvas, WM_LBUTTONDOWN, MK_LBUTTON, lp);
+             SendMessageW(win->hwndCanvas, WM_LBUTTONUP, 0, lp);
+         }
++    } else if (str::Eq(action, StrL("snapquery")) && dm && dm->ValidPageNo(pageNo)) {
++        auto result = SnappedPoint(bar,dm,pageNo,dm->CvtToScreen(pageNo,pt));
++        return fmt("page=%d primitives=%d nodes=%d kind=%d x=%.9g y=%.9g", pageNo,
++                   len(bar->snapIndex.primitives),len(bar->snapIndex.nodes),(int)result.kind,result.point.x,result.point.y);
+     } else if (str::Eq(action, StrL("csv"))) {
+         return MeasurementsCsvTemp(bar);
+     } else if (str::Eq(action, StrL("depth"))) {
+@@ -629,6 +1056,7 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+         bar->ResetScale();
+     } else if (str::Eq(action, StrL("snap"))) {
+         bar->snap->SetIsChecked(pageNo != 0);
++        bar->SnapChanged();
+     } else if (!str::Eq(action, StrL("state"))) {
+         MeasureTool tool = MeasureTool::Length;
+         const char* names[] = {"length",  "area",      "radius", "guide", "calibrate",
+@@ -642,5 +1070,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
          bar->SetMode();
      }
  
@@ -935,14 +1147,16 @@ index a2a7c81..4d96f34 100644
 +    return MeasurementTestStateTemp(bar, bar->scalePageNo);
  }
 diff --git a/src/MeasurementToolbar.h b/src/MeasurementToolbar.h
-index e97c07e..81dd78f 100644
+index e97c07e..4f7880f 100644
 --- a/src/MeasurementToolbar.h
 +++ b/src/MeasurementToolbar.h
-@@ -6,6 +6,7 @@ struct Gfx;
+@@ -6,6 +6,9 @@ struct Gfx;
  
  void ToggleMeasurement(MainWindow*);
  void CloseMeasurement(MainWindow*);
 +void MeasurementPageChanged(MainWindow*, int pageNo);
++void MeasurementClearHover(MainWindow*);
++void MeasurementInvalidateSnap(MainWindow*);
  bool MeasurementCancel(MainWindow*);
  bool MeasurementOnClick(MainWindow*, Point, bool ctrl);
  bool MeasurementOnMove(MainWindow*, Point);
@@ -1045,7 +1259,7 @@ index 84b39ae..38eb2ce 100644
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..60ee76f 100644
+index 5a7b9a4..fdb3b97 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
 @@ -1685,6 +1685,7 @@ void ControllerCallbackHandler::PageNoChanged(DocController* ctrl, int pageNo) {
@@ -1077,7 +1291,23 @@ index 5a7b9a4..60ee76f 100644
      row->AddChild(win->aiChatSplitter);
      row->AddChild(win->aiChatSlot);
      win->frameLayout = row;
-@@ -7541,7 +7546,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -5129,6 +5134,7 @@ void MainWindowRerender(MainWindow* win, bool includeNonClientArea) {
+     if (!dm) {
+         return;
+     }
++    MeasurementInvalidateSnap(win);
+     // restyle/layout can shrink engine pageCount; paint uses dm page numbers
+     dm->SyncWithEngineLayout();
+     // don't wait for in-flight renders: dm stays alive and a render that lands
+@@ -5157,6 +5163,7 @@ void RerenderTabPage(WindowTab* tab, int pageNo) {
+     if (!IsCurrentTab(win, tab)) {
+         return;
+     }
++    MeasurementInvalidateSnap(win);
+     if (win->pageThumbs && win->pageThumbs->active) {
+         win->pageThumbs->RefreshPage(pageNo);
+     }
+@@ -7541,7 +7548,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      curState.tabsInTitlebar = win->tabsInTitlebar;
      curState.tabsVisible = win->tabsVisible;
      curState.tabColumnDx = UseVerticalTabs() ? DpiScale(VerticalTabsWidth()) : 0;
@@ -1089,7 +1319,7 @@ index 5a7b9a4..60ee76f 100644
      curState.isToolbarOverlay = win->isToolbarOverlay;
      curState.sidebarTopVisible = win->uiState.sidebarTopVisible;
      curState.sidebarMiddleVisible = win->uiState.sidebarMiddleVisible;
-@@ -7695,8 +7703,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7695,8 +7705,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      bool showColumn = vertical && win->tabsVisible && !win->IsFullScreenOrPresentation();
      bool showTabsBar = !vertical && !win->IsFullScreenOrPresentation() && !win->tabsInTitlebar && win->tabsVisible;
      bool showMenuRebar = showingMenuBar && (!win->tabsInTitlebar || win->IsFullScreen());
@@ -1102,7 +1332,7 @@ index 5a7b9a4..60ee76f 100644
  
      int tabHeight = GetTabbarHeight(win->hwndFrame);
      if (win->tabsCtrl) {
-@@ -7738,11 +7748,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7738,11 +7750,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      win->tabColumnSlot->dx = columnDx;
      int bodyDx = rc.dx - (showColumn ? columnDx + kSplitterDx : 0);
      SetVis(win->menuSlot, showMenuRebar);
@@ -1116,7 +1346,7 @@ index 5a7b9a4..60ee76f 100644
      win->toolbarBottomSlot->dy = rebarDy;
      bool showSigBar = !favAsTab && SigBarWanted(win);
      HWND hwndSigBar = showSigBar ? SigBarEnsure(win) : nullptr;
-@@ -7760,6 +7770,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7760,6 +7772,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->pageInfoBarSlot, infoBarRow);
      win->pageInfoBarSlot->dy = infoBarDy;
  
@@ -1128,7 +1358,7 @@ index 5a7b9a4..60ee76f 100644
      int sidebarDxApplied = 0;
      if (sidebarVisible) {
          if (sidebarDx > 0) {
-@@ -7782,9 +7797,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7782,9 +7799,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          if (!showColumn || win->sidebarDx <= sidebarDxApplied) win->sidebarDx = sidebarDxApplied;
      }
  
@@ -1138,7 +1368,7 @@ index 5a7b9a4..60ee76f 100644
      // the bottom panel takes what the top and middle ones leave
      int nPanels = middleVisible ? 3 : 2;
      int tocDy = 0;
-@@ -7828,6 +7840,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7828,6 +7842,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->sidebarSplitter, laySidebar);
      SetVis(win->aiChatSplitter, aiChatVisible);
      SetVis(win->aiChatSlot, aiChatVisible);
@@ -1153,7 +1383,7 @@ index 5a7b9a4..60ee76f 100644
  
      win->sidebarTopSlot->dx = sidebarDxApplied;
      win->sidebarTopSlot->dy = tocDy;
-@@ -7850,7 +7870,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7850,7 +7872,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
               updateToolbars && showCaption && !capTwoRow && !vertical);
      BindSlot(win->capTabsRow2, win->tabsCtrl ? win->tabsCtrl->hwnd : nullptr, &dh,
               updateToolbars && capTwoRow && capHasFileTabs);
@@ -1163,7 +1393,7 @@ index 5a7b9a4..60ee76f 100644
      BindSlot(win->toolbarBottomSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && toolbarBottom);
      BindSlot(win->sigBarSlot, hwndSigBar, &dh, showSigBar);
      BindSlot(win->pageInfoBarSlot, hwndInfoBar, &dh, infoBarRow);
-@@ -7865,6 +7886,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7865,6 +7888,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      BindSlot(win->favoritesTabSlot, win->favoritesTabPanel->hwnd, &dh, favAsTab);
      bool splitChanged = curState.splitVisible || (win->hwndSplit && HwndIsVisible(win->hwndSplit));
      BindSlot(win->canvasSlot, win->hwndCanvas, &dh, !discardCanvasBits && !splitChanged);
@@ -1174,7 +1404,7 @@ index 5a7b9a4..60ee76f 100644
      BindSlot(win->aiChatSlot, win->hwndAiChatBox, &dh, aiChatVisible);
  
      win->chromeLayout->Layout(Tight({rc.dx, rc.dy}));
-@@ -7877,7 +7902,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7877,7 +7904,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          win->tabColumnSlot,     win->tabsSlot,          win->menuSlot,          win->toolbarTopSlot,
          win->toolbarBottomSlot, win->capMenuSlot,       win->capTabsRow1,       win->capTabsRow2,
          win->sidebarTopSlot,    win->sidebarMiddleSlot, win->sidebarBottomSlot, win->favoritesTabSlot,
@@ -1183,7 +1413,7 @@ index 5a7b9a4..60ee76f 100644
      for (HwndSlot* s : chromeSlots) {
          ClearSlotDefer(s);
      }
-@@ -7893,10 +7918,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7893,10 +7920,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      // separately (see PositionOverlayToolbar below); don't touch its visibility
      // here so a relayout doesn't flash it on/off
      if (updateToolbars && !win->isToolbarOverlay) {
@@ -1198,7 +1428,7 @@ index 5a7b9a4..60ee76f 100644
      SigBarSetVisible(win, showSigBar);
      if (showSigBar) {
          SigBarUpdate(win);
-@@ -8109,6 +8137,7 @@ static void FrameUpdateUi(MainWindow* win) {
+@@ -8109,6 +8139,7 @@ static void FrameUpdateUi(MainWindow* win) {
      }
      if (ui.toolbarDirty) {
          ui.toolbarDirty = false;
@@ -1206,7 +1436,7 @@ index 5a7b9a4..60ee76f 100644
          if (win->hwndToolbar) {
              RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
          }
-@@ -14013,6 +14042,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+@@ -14013,6 +14044,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
      gfx.FillPath(&br, &path);
  }
  
@@ -1225,7 +1455,7 @@ index 5a7b9a4..60ee76f 100644
  static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      int button = bi->id;
      if (!bi->visible) {
-@@ -14036,7 +14077,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14036,7 +14079,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
  
      if (isSysButton) {
@@ -1234,7 +1464,7 @@ index 5a7b9a4..60ee76f 100644
          SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
          gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
-@@ -14077,7 +14118,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14077,7 +14120,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          } else if (isClose && (isHot || isPushed)) {
              iconCol = kColWhite;
          } else {
@@ -1243,7 +1473,7 @@ index 5a7b9a4..60ee76f 100644
          }
  
          // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
-@@ -14096,7 +14137,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14096,7 +14139,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          int iconPx = DpiScale(kCaptionGlyphDip);
          DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
      } else if (button == CB_MENU) {
@@ -1252,7 +1482,7 @@ index 5a7b9a4..60ee76f 100644
          gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
          if (win->isMenuOpen) {
-@@ -14110,14 +14151,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14110,14 +14153,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          }
  
          if (buttonRGB != 1) {
@@ -1270,7 +1500,7 @@ index 5a7b9a4..60ee76f 100644
          u8 r, g, b;
          UnpackColor(c, r, g, b);
          float width = floorf((float)rc.dy / 8.0f);
-@@ -14127,7 +14168,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14127,7 +14170,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
              gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
          }
      } else if (button == CB_SYSTEM_MENU) {
@@ -1279,7 +1509,7 @@ index 5a7b9a4..60ee76f 100644
          gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
          int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
          int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
-@@ -14287,7 +14328,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14287,7 +14330,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  SetLayout(memDC, 0);
              }
              {
@@ -1288,7 +1518,7 @@ index 5a7b9a4..60ee76f 100644
                  RECT rcFill = ToRECT(captionArea);
                  HdcFillRect(memDC, ToRect(rcFill), brCap);
                  DeleteObject(brCap);
-@@ -14304,7 +14345,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14304,7 +14347,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  title.dx -= 2 * pad;
                  if (!title.IsEmpty()) {
                      SetBkMode(memDC, TRANSPARENT);
@@ -1297,7 +1527,7 @@ index 5a7b9a4..60ee76f 100644
                      uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                      if (isRtl) {
                          flags |= DT_RIGHT | DT_RTLREADING;
-@@ -14730,7 +14771,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14730,7 +14773,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
          Rect rc = HwndClientRect(hwnd);
          DoubleBuffer buffer(hwnd, rc);
          HDC memDC = buffer.GetDC();
@@ -1306,7 +1536,7 @@ index 5a7b9a4..60ee76f 100644
          HdcFillRect(memDC, rc, bg);
          DeleteObject(bg);
          for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
-@@ -14772,7 +14813,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14772,7 +14815,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  
@@ -2354,6 +2584,341 @@ index 877dadc..748dea1 100644
  extern StructInfo gFileStateInfo;
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
+diff --git a/src/shared/EngineAll.h b/src/shared/EngineAll.h
+index 28e65a8..e05dc2a 100644
+--- a/src/shared/EngineAll.h
++++ b/src/shared/EngineAll.h
+@@ -538,6 +538,8 @@ void EngineMupdfGetLayerRows(EngineBase*, Vec<PdfLayerRow*>& out);
+ bool EngineMupdfToggleLayerRow(EngineBase*, int row);
+ TempStr EngineMupdfChangedLayerStatesTemp(EngineBase*);
+ bool EngineMupdfPagePathPoints(EngineBase*, int pageNo, Vec<PointF>& out);
++struct MeasurementSnapPrimitive;
++bool EngineMupdfPageSnapGeometry(EngineBase*, int pageNo, Vec<MeasurementSnapPrimitive>& out);
+ Str EngineMupdfImageAsPng(EngineBase*, int pageNo, int imageIdx);
+ bool EngineMupdfReplaceImage(EngineBase*, int pageNo, int imageIdx, Str imageData);
+ void EngineMupdfSetLayerStates(EngineBase*, Str states);
+diff --git a/src/shared/EngineMupdf.cpp b/src/shared/EngineMupdf.cpp
+index 0442965..036d453 100644
+--- a/src/shared/EngineMupdf.cpp
++++ b/src/shared/EngineMupdf.cpp
+@@ -47,6 +47,7 @@ float sumatra_ocr_rotation(fz_context*, const fz_pixmap*, int allocatorActive);
+ #include "EngineBase.h"
+ #include "PdfDarkMode.h"
+ #include "EngineAll.h"
++#include "MeasurementSnap.h"
+ #include "EutlTrust.h"
+ #include "EbookBase.h"
+ #include "EbookDoc.h"
+@@ -8846,35 +8847,73 @@ constexpr int kMaxPathPoints = 500000;
+ struct PathPointsDevice {
+     fz_device super;
+     Vec<PointF>* out;
++    Vec<MeasurementSnapPrimitive>* geometry;
++    bool geometryComplete;
+ };
+ 
+ struct PathPointsWalk {
+-    Vec<PointF>* out;
++    PathPointsDevice* dev;
+     fz_matrix ctm;
++    PointF current;
++    PointF start;
++    bool haveCurrent = false;
++    bool haveStart = false;
+ };
+ 
+-static void PathPointsAdd(PathPointsWalk* w, float x, float y) {
+-    if (len(*w->out) >= kMaxPathPoints) {
+-        return;
+-    }
++static PointF PathPointsTransform(PathPointsWalk* w, float x, float y) {
+     fz_point p = fz_transform_point(fz_make_point(x, y), w->ctm);
+-    VecAppend(*w->out, PointF(p.x, p.y));
++    return PointF(p.x, p.y);
++}
++
++static void PathPointsAdd(PathPointsWalk* w, PointF p) {
++    auto* out = w->dev->out;
++    if (out && MeasurementSnapIndex::Finite(p) && len(*out) < kMaxPathPoints) VecAppend(*out, p);
++}
++
++static void PathSnapAdd(PathPointsWalk* w, PointF a, PointF b) {
++    auto* d = w->dev;
++    if (!d->geometry || !d->geometryComplete || !MeasurementSnapIndex::Finite(a) ||
++        !MeasurementSnapIndex::Finite(b)) return;
++    if (len(*d->geometry) >= kMaxMeasurementSnapPrimitives || !VecAppend(*d->geometry, {a,b}))
++        d->geometryComplete = false;
+ }
+ 
+ static void PathPointsMoveTo(fz_context*, void* arg, float x, float y) {
+-    PathPointsAdd((PathPointsWalk*)arg, x, y);
++    auto* w = (PathPointsWalk*)arg;
++    PointF p = PathPointsTransform(w,x,y);
++    PathPointsAdd(w,p);
++    // A moveto alone draws nothing. Actual segments carry their own endpoints.
++    w->current = w->start = p;
++    w->haveCurrent = w->haveStart = MeasurementSnapIndex::Finite(p);
+ }
+ 
+ static void PathPointsLineTo(fz_context*, void* arg, float x, float y) {
+-    PathPointsAdd((PathPointsWalk*)arg, x, y);
++    auto* w = (PathPointsWalk*)arg;
++    PointF p = PathPointsTransform(w,x,y);
++    PathPointsAdd(w,p);
++    PathSnapAdd(w,w->haveCurrent ? w->current : p,p);
++    w->current = p;
++    w->haveCurrent = MeasurementSnapIndex::Finite(p);
+ }
+ 
+-// a curve's end point; its control points are not on the curve
++// The endpoint of a curve is real geometry. Never invent a straight chord or
++// treat a Bezier control point as a point on the drawn line.
+ static void PathPointsCurveTo(fz_context*, void* arg, float, float, float, float, float x3, float y3) {
+-    PathPointsAdd((PathPointsWalk*)arg, x3, y3);
++    auto* w = (PathPointsWalk*)arg;
++    PointF p = PathPointsTransform(w,x3,y3);
++    PathPointsAdd(w,p);
++    if (w->haveCurrent) PathSnapAdd(w,w->current,w->current);
++    PathSnapAdd(w,p,p);
++    w->current = p;
++    w->haveCurrent = MeasurementSnapIndex::Finite(p);
+ }
+ 
+-static void PathPointsClose(fz_context*, void*) {}
++static void PathPointsClose(fz_context*, void* arg) {
++    auto* w = (PathPointsWalk*)arg;
++    if (w->haveCurrent && w->haveStart && w->current != w->start) PathSnapAdd(w,w->current,w->start);
++    w->current = w->start;
++    w->haveCurrent = w->haveStart;
++}
+ 
+ static void PathPointsAddPath(fz_context* ctx, fz_device* dev, const fz_path* path, fz_matrix ctm) {
+     // rectto, quadto, curvetov and curvetoy are null: fz_walk_path() then
+@@ -8882,7 +8921,7 @@ static void PathPointsAddPath(fz_context* ctx, fz_device* dev, const fz_path* pa
+     static const fz_path_walker walker = {
+         PathPointsMoveTo, PathPointsLineTo, PathPointsCurveTo, PathPointsClose, nullptr, nullptr, nullptr, nullptr,
+     };
+-    PathPointsWalk w{((PathPointsDevice*)dev)->out, ctm};
++    PathPointsWalk w{(PathPointsDevice*)dev, ctm, {}, {}, false, false};
+     fz_walk_path(ctx, path, &walker, &w);
+ }
+ 
+@@ -8898,8 +8937,10 @@ static void PathPointsStrokePath(fz_context* ctx, fz_device* dev, const fz_path*
+ 
+ // The end and corner points of the lines and curves drawn on a page, in page
+ // coordinates (as PageMediabox). Empty for a scan, which has no paths.
+-bool EngineMupdfPagePathPoints(EngineBase* engine, int pageNo, Vec<PointF>& out) {
+-    VecReset(out);
++static bool EngineMupdfCollectSnapPaths(EngineBase* engine, int pageNo, Vec<PointF>* out,
++                                       Vec<MeasurementSnapPrimitive>* geometry) {
++    if (out) VecReset(*out);
++    if (geometry) VecReset(*geometry);
+     EngineMupdf* epdf = AsEngineMupdf(engine);
+     if (!epdf) {
+         return false;
+@@ -8924,14 +8965,18 @@ bool EngineMupdfPagePathPoints(EngineBase* engine, int pageNo, Vec<PointF>& out)
+     fz_device* dev = nullptr;
+     bool ok = true;
+     fz_var(dev);
++    fz_var(ok);
+     fz_try(ctx) {
+         auto* d = fz_new_derived_device(ctx, PathPointsDevice);
+         d->super.fill_path = PathPointsFillPath;
+         d->super.stroke_path = PathPointsStrokePath;
+-        d->out = &out;
++        d->out = out;
++        d->geometry = geometry;
++        d->geometryComplete = true;
+         dev = &d->super;
+         fz_run_display_list(ctx, list, dev, fz_identity, pagerect, nullptr);
+         fz_close_device(ctx, dev);
++        ok = d->geometryComplete;
+     }
+     fz_always(ctx) {
+         fz_drop_device(ctx, dev);
+@@ -8941,9 +8986,18 @@ bool EngineMupdfPagePathPoints(EngineBase* engine, int pageNo, Vec<PointF>& out)
+         fz_report_error(ctx);
+         ok = false;
+     }
++    if (!ok && geometry) VecReset(*geometry);
+     return ok;
+ }
+ 
++bool EngineMupdfPagePathPoints(EngineBase* engine, int pageNo, Vec<PointF>& out) {
++    return EngineMupdfCollectSnapPaths(engine, pageNo, &out, nullptr);
++}
++
++bool EngineMupdfPageSnapGeometry(EngineBase* engine, int pageNo, Vec<MeasurementSnapPrimitive>& out) {
++    return EngineMupdfCollectSnapPaths(engine, pageNo, nullptr, &out);
++}
++
+ RectF EngineMupdf::Transform(const RectF& rect, int pageNo, float zoom, int rotation, bool inverse) {
+     if (zoom <= 0) {
+         Str name = FilePath();
+diff --git a/src/shared/MeasurementSnap.h b/src/shared/MeasurementSnap.h
+new file mode 100644
+index 0000000..56c0b02
+--- /dev/null
++++ b/src/shared/MeasurementSnap.h
+@@ -0,0 +1,158 @@
++/* Copyright 2026 the PDFka contributors.
++   License: GPLv3 */
++#pragma once
++
++#include <algorithm>
++#include <cmath>
++
++// A degenerate segment is a path vertex (e.g. a Bezier endpoint).
++// Non-degenerate primitives are actual straight path segments, never curve chords.
++struct MeasurementSnapPrimitive {
++    PointF a;
++    PointF b;
++};
++
++enum class MeasurementSnapKind { None, Endpoint, Midpoint, Line };
++
++struct MeasurementSnapResult {
++    PointF point;
++    MeasurementSnapKind kind = MeasurementSnapKind::None;
++};
++
++constexpr int kMaxMeasurementSnapPrimitives = 500000;
++constexpr int kMeasurementSnapQueryBudget = 8192;
++
++// Single-page, page-coordinate BVH. Memory is bounded and hover queries allocate
++// nothing. A very dense/degenerate query fails closed instead of returning an
++// arbitrary partially searched result.
++struct MeasurementSnapIndex {
++    struct Node {
++        float x0, y0, x1, y1;
++        int first, end, left = -1, right = -1;
++    };
++    struct Query {
++        PointF p;
++        double reach;
++        double best = 0;
++        MeasurementSnapResult result;
++        int visited = 0;
++        bool exhausted = false;
++    };
++    Vec<MeasurementSnapPrimitive> primitives;
++    Vec<Node> nodes;
++
++    static bool Finite(PointF p) { return std::isfinite(p.x) && std::isfinite(p.y); }
++    static double DistanceSquared(PointF a, PointF b) {
++        double x = (double)a.x - b.x, y = (double)a.y - b.y;
++        return x*x + y*y;
++    }
++    void Reset() {
++        VecReset(primitives);
++        VecReset(nodes);
++    }
++    // The extractor fills primitives. Build rearranges them in place.
++    bool Build() {
++        VecReset(nodes);
++        int count = 0;
++        for (auto p : primitives) {
++            if (Finite(p.a) && Finite(p.b)) primitives[count++] = p;
++        }
++        VecResize(primitives, count);
++        if (count == 0) return true;
++        if (count > kMaxMeasurementSnapPrimitives || !VecReserve(nodes, 2 * ((count + 7) / 8))) {
++            Reset();
++            return false;
++        }
++        if (BuildNode(0, count) < 0) {
++            Reset();
++            return false;
++        }
++        return true;
++    }
++    int BuildNode(int first, int end) {
++        const auto& p = primitives[first];
++        Node n{std::min(p.a.x,p.b.x), std::min(p.a.y,p.b.y), std::max(p.a.x,p.b.x), std::max(p.a.y,p.b.y), first,end};
++        for (int i = first + 1; i < end; ++i) {
++            const auto& s = primitives[i];
++            n.x0 = std::min(n.x0, std::min(s.a.x,s.b.x));
++            n.y0 = std::min(n.y0, std::min(s.a.y,s.b.y));
++            n.x1 = std::max(n.x1, std::max(s.a.x,s.b.x));
++            n.y1 = std::max(n.y1, std::max(s.a.y,s.b.y));
++        }
++        int idx = len(nodes);
++        if (!VecAppend(nodes, n)) return -1;
++        if (end-first <= 16) return idx;
++        bool xAxis = (double)n.x1-n.x0 >= (double)n.y1-n.y0;
++        int mid = first + (end-first)/2;
++        auto* data = VecData(primitives);
++        std::nth_element(data+first,data+mid,data+end,[xAxis](const auto& a,const auto& b) {
++            return xAxis ? (double)a.a.x+a.b.x < (double)b.a.x+b.b.x : (double)a.a.y+a.b.y < (double)b.a.y+b.b.y;
++        });
++        int left = BuildNode(first,mid);
++        int right = BuildNode(mid,end);
++        if (left < 0 || right < 0) return -1;
++        nodes[idx].left = left;
++        nodes[idx].right = right;
++        return idx;
++    }
++    static void Consider(Query& q, PointF point, MeasurementSnapKind kind, double radius) {
++        double d = DistanceSquared(q.p,point);
++        if (d > radius*radius) return;
++        auto old = q.result.kind;
++        // Endpoints > midpoints > line projection. Within each kind, prefer
++        // the nearest. Stable coordinate tie-break independent of tree order.
++        if (old != MeasurementSnapKind::None && (int)kind > (int)old) return;
++        if (old == kind && (d > q.best || (d == q.best &&
++            (point.x > q.result.point.x || (point.x == q.result.point.x && point.y >= q.result.point.y))))) return;
++        q.best = d;
++        q.result = {point,kind};
++    }
++    static void TestPrimitive(Query& q, const MeasurementSnapPrimitive& s) {
++        Consider(q,s.a,MeasurementSnapKind::Endpoint,q.reach);
++        double dx = (double)s.b.x-s.a.x, dy = (double)s.b.y-s.a.y;
++        double l2 = dx*dx+dy*dy;
++        if (l2 <= 0) return;
++        Consider(q,s.b,MeasurementSnapKind::Endpoint,q.reach);
++        PointF midpoint((float)((double)s.a.x+dx*0.5),(float)((double)s.a.y+dy*0.5));
++        Consider(q,midpoint,MeasurementSnapKind::Midpoint,q.reach*0.75);
++        double t = (((double)q.p.x-s.a.x)*dx+((double)q.p.y-s.a.y)*dy)/l2;
++        // Do not extend a segment beyond its actual endpoints.
++        if (t > 0 && t < 1) {
++            PointF p((float)((double)s.a.x+t*dx),(float)((double)s.a.y+t*dy));
++            Consider(q,p,MeasurementSnapKind::Line,q.reach*0.5);
++        }
++    }
++    void Search(Query& q, int idx) const {
++        if (q.exhausted) return;
++        if (++q.visited > kMeasurementSnapQueryBudget) {
++            q.exhausted = true;
++            return;
++        }
++        const auto& n = nodes[idx];
++        double dx = std::max(0.0,std::max((double)n.x0-q.p.x,(double)q.p.x-n.x1));
++        double dy = std::max(0.0,std::max((double)n.y0-q.p.y,(double)q.p.y-n.y1));
++        // Once an endpoint is found, even another endpoint must beat it.
++        double limit = q.result.kind == MeasurementSnapKind::Endpoint ? q.best : q.reach*q.reach;
++        if (dx*dx+dy*dy > limit) return;
++        if (n.left >= 0) {
++            Search(q,n.left);
++            Search(q,n.right);
++            return;
++        }
++        for (int i = n.first; i < n.end; ++i) {
++            if (++q.visited > kMeasurementSnapQueryBudget) {
++                q.exhausted = true;
++                return;
++            }
++            TestPrimitive(q,primitives[i]);
++        }
++    }
++    MeasurementSnapResult Find(PointF p, double reach, int* visited = nullptr) const {
++        if (visited) *visited = 0;
++        if (!len(nodes) || !Finite(p) || !std::isfinite(reach) || reach <= 0) return {p,MeasurementSnapKind::None};
++        Query q{p,reach,0,{p,MeasurementSnapKind::None}};
++        Search(q,0);
++        if (visited) *visited = q.visited;
++        return q.exhausted ? MeasurementSnapResult{p,MeasurementSnapKind::None} : q.result;
++    }
++};
 diff --git a/src/shared/MeasurementToolbarCommon.cpp b/src/shared/MeasurementToolbarCommon.cpp
 index c61192e..12c1dde 100644
 --- a/src/shared/MeasurementToolbarCommon.cpp

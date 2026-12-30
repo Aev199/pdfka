@@ -32,9 +32,17 @@ def exact(pipe, n):
     return data
 
 
-def request(pipe, cmd):
+def request(pipe, cmd, values=None):
     # Little-endian command and sequence number, then typed arguments.
     args = struct.pack('<Hi', 1, 30000) if cmd == IDLE else b''
+    if values is not None:
+        args = b''
+        for value in values:
+            if isinstance(value, str):
+                b = value.encode('utf-8')
+                args += struct.pack('<HI', 3, len(b)) + b + b'\0'
+            else:
+                args += struct.pack('<Hi', 1, value)
     body = struct.pack('<HH', cmd, 1) + args + b'\0\0'
     pipe.write(struct.pack('<I',len(body)) + body)
     size, = struct.unpack('<I',exact(pipe,4))
@@ -174,6 +182,28 @@ def run(u,exe,pdf,profile,mode,iteration):
                 step('left'+str(i+1),253,800)
             for zoom in (400,200,100):
                 step('return'+str(zoom),ZOOMS[zoom],zoom)
+            if mode == 'PDFka' and iteration == 1:
+                # Separate measurement sample after the normal A/B metrics.
+                # Query the same native snap function as a canvas click, via
+                # the test interface, so the initial cost includes PDF path extraction.
+                u.SendMessageW(h,0x111,560,0)
+                request(pipe,IDLE)
+                t=time.perf_counter()
+                snap=request(pipe,159,['snapquery',1,100,100])
+                first_ms=elapsed(t)
+                m=re.search(r'primitives=(\d+) nodes=(\d+)',snap)
+                if not m:
+                    raise RuntimeError('Missing snap index state: '+snap)
+                warm=[]
+                for i in range(64):
+                    t=time.perf_counter()
+                    result=request(pipe,159,['snapquery',1,100+i*9,100+i*7])
+                    warm.append(elapsed(t))
+                    if f'primitives={m[1]} nodes={m[2]}' not in result:
+                        raise RuntimeError('Snap index changed on same sheet: '+result)
+                row['snap']=dict(primitives=int(m[1]),nodes=int(m[2]),first_ms=first_ms,
+                                 warm_median_ms=round(statistics.median(warm),2),warm_max_ms=max(warm),
+                                 memory=memory(proc))
             return row
     finally:
         try:
@@ -231,6 +261,10 @@ def main():
                 args.output.write_text(json.dumps(report,indent=2),encoding='utf8')
     print(json.dumps(report['summary'],indent=2))
     if not args.pdf:
+        snap=next(r['snap'] for r in rows if 'snap' in r)
+        if snap['primitives'] < 10000 or snap['nodes'] == 0:
+            raise RuntimeError('Heavy vector snap index did not build: '+str(snap))
+        print('Heavy drawing snap:',json.dumps(snap))
         for pair in range(0,len(rows),2):
             for r in rows[pair:pair+2]:
                 if len({s['position'] for s in r['steps'][2:7]})!=5:

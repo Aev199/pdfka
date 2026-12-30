@@ -41,6 +41,7 @@ public class Win {
   }
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
 }
 '@
 [Win]::SetProcessDPIAware()
@@ -411,6 +412,106 @@ foreach ($round in 1,2) {
             throw 'Per-sheet scale settings were not serialized'
         }
         if ($saved -notmatch 'Measurements = 1,0,') { throw 'Measurements were not serialized' }
+    }
+}
+# Native snapping test. The endpoints and midpoint must produce the exact
+# mathematical length even though the test deliberately clicks off the line.
+$snapsProfile = Join-Path $sample 'snapping'
+New-Item -Type Directory $snapsProfile | Out-Null
+$app = Start-Process .\dist\SumatraPDF.exe -ArgumentList "-for-testing -lang ru -appdata `"$snapsProfile`" -view `"single page`" -zoom fitpage Snap-plan.pdf" -PassThru
+function Move-SnapCursor($canvas,$x,$y) {
+    $rect = [int[]]::new(4)
+    [Win]::GetWindowRect($canvas,$rect)
+    [Win]::SetCursorPos($rect[0]+$x,$rect[1]+$y)
+    [Win]::SendMessage($canvas,512,0,(($y -shl 16)+$x))
+    Start-Sleep -Milliseconds 350
+}
+function Click-SnapCursor($canvas,$x,$y) {
+    $pt = ($y -shl 16)+$x
+    [Win]::SendMessage($canvas,513,1,$pt)
+    [Win]::SendMessage($canvas,514,0,$pt)
+    Start-Sleep -Milliseconds 300
+}
+function Check-SnapMarker($canvas,$name,$x,$y) {
+    Save-PdfkaWindow $canvas "$name-detail" 2
+    $image = [Drawing.Bitmap]::new("$pwd/shots/$name-detail.png")
+    try {
+        $hits=0
+        for ($j=[Math]::Max(0,$y-13); $j -lt [Math]::Min($image.Height,$y+14); $j++) {
+            for ($i=[Math]::Max(0,$x-13); $i -lt [Math]::Min($image.Width,$x+14); $i++) {
+                $c=$image.GetPixel($i,$j)
+                if ($c.R -lt 35 -and $c.G -gt 65 -and $c.G -lt 150 -and $c.B -gt 65 -and $c.B -lt 150) { $hits++ }
+            }
+        }
+        if ($hits -lt 8) { throw "Missing native snap marker: $name ($hits pixels)" }
+    } finally { $image.Dispose() }
+}
+function Read-SnapResult($dock) {
+    $panel = [int[]]::new(4)
+    [void][Win]::GetWindowRect($dock,$panel)
+    $copy = (26 -shl 16) + ($panel[2]-$panel[0]-52)
+    [void][Win]::SendMessage($dock,512,0,$copy)
+    [void][Win]::SendMessage($dock,513,1,$copy)
+    [void][Win]::SendMessage($dock,514,0,$copy)
+    Start-Sleep -Milliseconds 250
+    return (Get-Clipboard -Raw)
+}
+try {
+    Start-Sleep -Seconds 4
+    $app.Refresh()
+    $h=$app.MainWindowHandle
+    if ($h -eq [IntPtr]::Zero) { throw 'No snapping test frame' }
+    [Win]::SendMessage($h,274,61488,0)
+    Start-Sleep -Milliseconds 800
+    [Win]::SendMessage($h,273,560,0)
+    Start-Sleep -Milliseconds 900
+    $dock=[Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0)
+    $canvas=[Win]::FindWindowEx($h,0,'SUMATRA_PDF_CANVAS',0)
+    if ($dock -eq [IntPtr]::Zero) { throw 'No snapping measurement dock' }
+    Save-PdfkaWindow $canvas 'snap-fixture' 2
+    $bmp=[Drawing.Bitmap]::new("$pwd/shots/snap-fixture.png")
+    try {
+        $minX=$bmp.Width; $maxX=-1; $minY=$bmp.Height; $maxY=-1
+        for ($y=0;$y -lt $bmp.Height;$y++) {
+            for ($x=0;$x -lt $bmp.Width;$x+=2) {
+                $c=$bmp.GetPixel($x,$y)
+                if ($c.R -gt 150 -and $c.B -gt 150 -and $c.G -lt 80) {
+                    $minX=[Math]::Min($minX,$x); $maxX=[Math]::Max($maxX,$x)
+                    $minY=[Math]::Min($minY,$y); $maxY=[Math]::Max($maxY,$y)
+                }
+            }
+        }
+    } finally { $bmp.Dispose() }
+    if (($maxX-$minX) -lt 100 -or ($maxY-$minY) -gt 10) { throw 'Synthetic reference line was not found' }
+    $lineY=[int](($minY+$maxY)/2)
+    $midX=[int](($minX+$maxX)/2)
+    $quarterX=[int](($midX+$maxX)/2)
+    Move-SnapCursor $canvas ($minX+2) ($lineY+3)
+    Check-SnapMarker $canvas 'snap-endpoint' $minX $lineY
+    Save-PdfkaWindow $h 'snap-endpoint' 2
+    Click-SnapCursor $canvas ($minX+2) ($lineY+3)
+    Move-SnapCursor $canvas ($midX+1) ($lineY+3)
+    Check-SnapMarker $canvas 'snap-midpoint' $midX $lineY
+    Save-PdfkaWindow $h 'snap-midpoint' 2
+    Click-SnapCursor $canvas ($midX+1) ($lineY+3)
+    $text=Read-SnapResult $dock
+    if ($text -notmatch '^200\.00 pt \(x 200\.00, y 0\.00\)') { throw "Wrong endpoint to midpoint measurement: $text" }
+    Save-PdfkaWindow $h 'snap-length' 2
+
+    Move-SnapCursor $canvas ($midX+1) ($lineY+3)
+    Click-SnapCursor $canvas ($midX+1) ($lineY+3)
+    Move-SnapCursor $canvas $quarterX ($lineY+2)
+    Check-SnapMarker $canvas 'snap-line' $quarterX $lineY
+    Save-PdfkaWindow $h 'snap-line' 2
+    Click-SnapCursor $canvas $quarterX ($lineY+2)
+    $text=Read-SnapResult $dock
+    if ($text -notmatch '^(\d+\.\d{2}) pt \(x \d+\.\d{2}, y 0\.00\)') { throw "Line projection did not keep y exact: $text" }
+    if ([Math]::Abs([double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)-100) -gt 3) { throw "Projection length outside tolerance: $text" }
+    Save-PdfkaWindow $h 'snap-projection' 2
+} finally {
+    if (!$app.HasExited) {
+        $app.CloseMainWindow()
+        if (!$app.WaitForExit(4000)) { $app.Kill() }
     }
 }
 Remove-Item -LiteralPath $sample -Recurse -Force

@@ -58,3 +58,20 @@ for (const obj of [
 const xref=multi.length
 multi+='xref\n0 8\n0000000000 65535 f \n'+offsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n'
 require('fs').writeFileSync('Multi-scale.pdf',multi)
+
+// Isolated straight path with known geometry for the native snap test. The
+// distinctive colour lets the test locate the actual rendered line at any DPI.
+const snapStream='0.85 0 0.85 RG 3 w 100 160 m 500 160 l S\n0 0 0 rg BT /F 12 Tf 100 90 Td (400 pt - synthetic snap test) Tj ET\n'
+let snapPdf='%PDF-1.4\n', snapOffsets=[]
+for (const obj of [
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 320] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>',
+  '<< /Length '+snapStream.length+' >>\nstream\n'+snapStream+'endstream',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'
+]) {
+  snapOffsets.push(snapPdf.length); snapPdf+=snapOffsets.length+' 0 obj\n'+obj+'\nendobj\n'
+}
+const snapXref=snapPdf.length
+snapPdf+='xref\n0 6\n0000000000 65535 f \n'+snapOffsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+snapXref+'\n%%EOF\n'
+require('fs').writeFileSync('Snap-plan.pdf',snapPdf)

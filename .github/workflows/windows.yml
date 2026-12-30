@@ -29,6 +29,8 @@ jobs:
           python tests/test_workspace_model.py upstream
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/test_measurement_totals.py upstream
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/test_measurement_snap.py upstream
       - name: Open PDF directly and capture native controls
         shell: pwsh
         run: |
