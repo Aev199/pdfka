@@ -258,7 +258,19 @@ foreach ($scene in 'tabs','home') {
         [Win]::SendMessage($frameH,274,61488,0)
         Start-Sleep -Seconds 1
         Save-PdfkaWindow $frameH $scene 2
+        $docBar = [Win]::FindWindowEx($frameH,0,'SUMATRA_VIRT_TOOLBAR',0)
+        if ($scene -eq 'tabs') {
+            [Win]::SendMessage($frameH,273,513,0) # CmdGoToHomePage
+            Start-Sleep -Milliseconds 900
+            Save-PdfkaWindow $frameH 'recent' 2
+            if ([Win]::IsWindowVisible($docBar)) { throw 'Document bar on Home' }
+            [Win]::SendMessage($frameH,273,373,0) # CmdNextTab
+            Start-Sleep -Milliseconds 900
+            Save-PdfkaWindow $frameH 'back-to-pdf' 2
+            if (![Win]::IsWindowVisible($docBar)) { throw 'Missing navigation after Home' }
+        }
         if ($scene -eq 'home') {
+            if ([Win]::IsWindowVisible($docBar)) { throw 'Document bar on first start' }
             $view = [Win]::FindWindowEx($frameH,0,'SUMATRA_PDF_CANVAS',0)
             Save-PdfkaWindow $view 'home-view' 2
             $bmp = [Drawing.Bitmap]::new("$pwd/shots/home-view.png")

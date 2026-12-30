@@ -82,7 +82,7 @@ index e37f11b..4961fb5 100644
              return 0;
  
 diff --git a/src/HomePage.cpp b/src/HomePage.cpp
-index 9f01407..be95de0 100644
+index 9f01407..5a1ecb5 100644
 --- a/src/HomePage.cpp
 +++ b/src/HomePage.cpp
 @@ -194,6 +194,7 @@ static Kind kindSumatraLogo = "sumatraLogo";
@@ -130,7 +130,19 @@ index 9f01407..be95de0 100644
      // chrome-less About dropdown under the logo; shown after the tooltip delay
      VirtHost* aboutHover = nullptr;
  
-@@ -1571,6 +1587,7 @@ static void LayoutHomePage(HomePageLayout& l) {
+@@ -1325,6 +1341,11 @@ void HomePageInvalidateLayoutCache() {
+ void HomePageFocusSearch(MainWindow* win) {
+     EnsureHomeSearchCreated(win);
+     HomePageRelayout(win);
++    auto* chrome = HomeChrome(win);
++    if (chrome && chrome->startButton->GetVisibility() == Visibility::Visible) {
++        HwndSetFocus(win->hwndFrame);
++        return;
++    }
+     if (win->homeSearch) {
+         win->homeSearch->SetIsVisible(true);
+         EditSetFocus(win->homeSearch);
+@@ -1571,6 +1592,7 @@ static void LayoutHomePage(HomePageLayout& l) {
      int borderDy = searchEditDy + 2; // 1px border on each side
  
      chrome->logo->font = HomeBrandFont();
@@ -138,7 +150,7 @@ index 9f01407..be95de0 100644
      Size logoRowSize = chrome->logoRow->GetIdealSize();
  
      int hdrY = DpiScale(kHomeHeaderTopY);
-@@ -1644,7 +1661,7 @@ static void LayoutHomePage(HomePageLayout& l) {
+@@ -1644,7 +1666,7 @@ static void LayoutHomePage(HomePageLayout& l) {
      PlatformFont* fontTip = HomePageFont(12);
      HomeTipCtrl* tipCtrl = EnsureHomeChrome(l.win)->tip;
      tipCtrl->SetTipLine(SelectedTipLine(), fontTip);
@@ -147,7 +159,7 @@ index 9f01407..be95de0 100644
      if (tip) {
          int tipPadding = DpiScale(8);
          tipHeight = tip->MinIntrinsicHeight(hdrRow.rowDx) + (2 * tipPadding);
-@@ -2841,6 +2858,17 @@ static HomeChromeCtrl* EnsureHomeChrome(MainWindow* win) {
+@@ -2841,6 +2863,17 @@ static HomeChromeCtrl* EnsureHomeChrome(MainWindow* win) {
      chrome->openDoc->onClick = MkFunc1(HomeOpenDocClicked, win);
      chrome->AddChild(chrome->openDoc);
  
@@ -165,7 +177,7 @@ index 9f01407..be95de0 100644
      win->homeRoot->SetChild(chrome);
      return chrome;
  }
-@@ -2869,6 +2897,7 @@ static bool HomeMarqueeMessage(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp)
+@@ -2869,6 +2902,7 @@ static bool HomeMarqueeMessage(MainWindow* win, UINT msg, WPARAM wp, LPARAM lp)
              return false;
          }
          ILayout* hit = ElementFromPoint(win->homeRoot, pt, nullptr);
@@ -173,10 +185,12 @@ index 9f01407..be95de0 100644
          if (entries->EntryForCtrl(hit ? hit->AsVirtCtrl() : nullptr)) {
              return false;
          }
-@@ -2982,6 +3011,21 @@ static void HomePageSyncChrome(HomePageLayout& l) {
+@@ -2982,8 +3016,27 @@ static void HomePageSyncChrome(HomePageLayout& l) {
      chrome->SetBounds(l.rc);
  
      chrome->tip->Sync(l.rcTip, l.rcTipText);
+-
+-    chrome->searchBorder->visibility = l.rcSearchBorder.IsEmpty() ? Visibility::Collapse : Visibility::Visible;
 +    bool styled = GetPropW(win->hwndFrame, L"PDFka.Light") != nullptr;
 +    chrome->logo->pdfka = styled;
 +    auto* start = chrome->startButton;
@@ -186,16 +200,22 @@ index 9f01407..be95de0 100644
 +    bool welcome = empty && !chrome->noMatches;
 +    start->visibility = welcome ? Visibility::Visible : Visibility::Collapse;
 +    chrome->openDoc->visibility = welcome ? Visibility::Collapse : Visibility::Visible;
++    chrome->thumbView->visibility = chrome->openDoc->visibility;
++    chrome->listView->visibility = chrome->openDoc->visibility;
++    chrome->logoRow->visibility = chrome->openDoc->visibility;
 +    if (welcome) {
++        area = l.rc;
 +        start->font = HomeBrandFont();
 +        start->SetText(Tr("Open a document"));
 +        int width = std::min(area.dx - DpiScale(32), std::max(DpiScale(202), start->GetIdealSize().dx + DpiScale(32)));
 +        start->SetBounds({area.x + (area.dx - width) / 2, area.y + area.dy / 2 + DpiScale(36), width, DpiScale(42)});
 +    }
- 
-     chrome->searchBorder->visibility = l.rcSearchBorder.IsEmpty() ? Visibility::Collapse : Visibility::Visible;
++
++    chrome->searchBorder->visibility = welcome || l.rcSearchBorder.IsEmpty() ? Visibility::Collapse : Visibility::Visible;
      chrome->searchBorder->SetBounds(l.rcSearchBorder);
-@@ -3063,7 +3107,32 @@ static void DrawHomePageLayout(HomePageLayout& l) {
+ 
+     // file entries: clipped to the thumbnails band, like the static links were
+@@ -3063,7 +3116,32 @@ static void DrawHomePageLayout(HomePageLayout& l) {
      Gfx* gfx = l.gfx;
      auto* win = l.win;
  
@@ -204,7 +224,7 @@ index 9f01407..be95de0 100644
 +    bool welcome = home && home->startButton->GetVisibility() == Visibility::Visible;
 +    gfx->FillRect(l.rc, welcome ? MkRgb(246, 249, 250) : ThemeMainWindowBackgroundColor());
 +    if (welcome || (home && home->noMatches)) {
-+        Rect area = l.rcThumbsArea;
++        Rect area = welcome ? l.rc : l.rcThumbsArea;
 +        int cx = area.x + area.dx / 2;
 +        int cy = area.y + area.dy / 2;
 +        if (welcome) {
@@ -229,6 +249,33 @@ index 9f01407..be95de0 100644
  
      int nThumbs = len(l.thumbnails);
      // keep the keyboard selection inside the (possibly filtered) list
+@@ -3104,7 +3182,7 @@ static void DrawHomePageLayout(HomePageLayout& l) {
+         // border/fill around it. Repaint so a 1px antialiased leak cannot
+         // show through the field.
+         HomeChromeCtrl* chrome = HomeChrome(win);
+-        if (chrome && chrome->searchBorder) {
++        if (!welcome && chrome && chrome->searchBorder) {
+             chrome->searchBorder->PaintStandalone(gfx);
+         }
+     }
+@@ -3252,11 +3330,13 @@ void HomePageRelayout(MainWindow* win) {
+     // show before placing: the HBox skips a hidden (collapsed) edit, which then
+     // stayed where it was created, at the canvas's 0,0 (#6694). Nothing paints
+     // between the two, so it doesn't flash there.
+-    if (win->homeSearch) {
+-        win->homeSearch->SetIsVisible(true);
++    if (HomeChrome(win)->startButton->GetVisibility() == Visibility::Visible) {
++        HomePageHideSearch(win);
++    } else {
++        if (win->homeSearch) win->homeSearch->SetIsVisible(true);
++        PlaceHomeSearchEdit(win, l.rcSearchBorder);
++        UpdateHomeSearchCueBanner(win);
+     }
+-    PlaceHomeSearchEdit(win, l.rcSearchBorder);
+-    UpdateHomeSearchCueBanner(win);
+     UpdateHomeOverlayScrollbar(win);
+     UpdateHomeWinScrollbar(win);
+ }
 diff --git a/src/MainWindow.h b/src/MainWindow.h
 index 7dbfd82..a48e7e4 100644
 --- a/src/MainWindow.h
@@ -590,7 +637,7 @@ index 98cf20e..b8ec9e1 100644
  }
  
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..5a84b47 100644
+index 5a7b9a4..89516d2 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
 @@ -2885,6 +2885,8 @@ static void CreateFrameLayout(MainWindow* win) {
@@ -614,18 +661,32 @@ index 5a7b9a4..5a84b47 100644
      row->AddChild(win->aiChatSplitter);
      row->AddChild(win->aiChatSlot);
      win->frameLayout = row;
-@@ -7696,7 +7700,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7541,7 +7545,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     curState.tabsInTitlebar = win->tabsInTitlebar;
+     curState.tabsVisible = win->tabsVisible;
+     curState.tabColumnDx = UseVerticalTabs() ? DpiScale(VerticalTabsWidth()) : 0;
+-    curState.isToolbarVisible = win->isToolbarVisible;
++    // Include Home in the layout key so switching back restores navigation without a resize.
++    bool pdfkaHome = win->hwndWorkspace && win->IsCurrentTabAbout() &&
++                     str::IsEmptyOrWhiteSpace(gSettings->toolbarCustomLayout);
++    curState.isToolbarVisible = win->isToolbarVisible && !pdfkaHome;
+     curState.isToolbarOverlay = win->isToolbarOverlay;
+     curState.sidebarTopVisible = win->uiState.sidebarTopVisible;
+     curState.sidebarMiddleVisible = win->uiState.sidebarMiddleVisible;
+@@ -7695,8 +7702,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     bool showColumn = vertical && win->tabsVisible && !win->IsFullScreenOrPresentation();
      bool showTabsBar = !vertical && !win->IsFullScreenOrPresentation() && !win->tabsInTitlebar && win->tabsVisible;
      bool showMenuRebar = showingMenuBar && (!win->tabsInTitlebar || win->IsFullScreen());
-     bool showToolbar = win->isToolbarVisible;
+-    bool showToolbar = win->isToolbarVisible;
 -    bool toolbarBottom = showToolbar && ToolbarAtBottom();
++    bool showToolbar = curState.isToolbarVisible;
 +    int workspaceDy = showToolbar ? PdfkaWorkspaceHeight(win, rc.dx) : 0;
 +    bool splitTools = workspaceDy > 0;
 +    bool toolbarBottom = showToolbar && (splitTools || ToolbarAtBottom());
  
      int tabHeight = GetTabbarHeight(win->hwndFrame);
      if (win->tabsCtrl) {
-@@ -7738,11 +7744,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7738,11 +7747,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      win->tabColumnSlot->dx = columnDx;
      int bodyDx = rc.dx - (showColumn ? columnDx + kSplitterDx : 0);
      SetVis(win->menuSlot, showMenuRebar);
@@ -639,7 +700,7 @@ index 5a7b9a4..5a84b47 100644
      win->toolbarBottomSlot->dy = rebarDy;
      bool showSigBar = !favAsTab && SigBarWanted(win);
      HWND hwndSigBar = showSigBar ? SigBarEnsure(win) : nullptr;
-@@ -7760,6 +7766,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7760,6 +7769,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->pageInfoBarSlot, infoBarRow);
      win->pageInfoBarSlot->dy = infoBarDy;
  
@@ -651,7 +712,7 @@ index 5a7b9a4..5a84b47 100644
      int sidebarDxApplied = 0;
      if (sidebarVisible) {
          if (sidebarDx > 0) {
-@@ -7782,9 +7793,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7782,9 +7796,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          if (!showColumn || win->sidebarDx <= sidebarDxApplied) win->sidebarDx = sidebarDxApplied;
      }
  
@@ -661,7 +722,7 @@ index 5a7b9a4..5a84b47 100644
      // the bottom panel takes what the top and middle ones leave
      int nPanels = middleVisible ? 3 : 2;
      int tocDy = 0;
-@@ -7828,6 +7836,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7828,6 +7839,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->sidebarSplitter, laySidebar);
      SetVis(win->aiChatSplitter, aiChatVisible);
      SetVis(win->aiChatSlot, aiChatVisible);
@@ -676,7 +737,7 @@ index 5a7b9a4..5a84b47 100644
  
      win->sidebarTopSlot->dx = sidebarDxApplied;
      win->sidebarTopSlot->dy = tocDy;
-@@ -7850,7 +7866,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7850,7 +7869,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
               updateToolbars && showCaption && !capTwoRow && !vertical);
      BindSlot(win->capTabsRow2, win->tabsCtrl ? win->tabsCtrl->hwnd : nullptr, &dh,
               updateToolbars && capTwoRow && capHasFileTabs);
@@ -686,7 +747,7 @@ index 5a7b9a4..5a84b47 100644
      BindSlot(win->toolbarBottomSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && toolbarBottom);
      BindSlot(win->sigBarSlot, hwndSigBar, &dh, showSigBar);
      BindSlot(win->pageInfoBarSlot, hwndInfoBar, &dh, infoBarRow);
-@@ -7865,6 +7882,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7865,6 +7885,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      BindSlot(win->favoritesTabSlot, win->favoritesTabPanel->hwnd, &dh, favAsTab);
      bool splitChanged = curState.splitVisible || (win->hwndSplit && HwndIsVisible(win->hwndSplit));
      BindSlot(win->canvasSlot, win->hwndCanvas, &dh, !discardCanvasBits && !splitChanged);
@@ -697,7 +758,7 @@ index 5a7b9a4..5a84b47 100644
      BindSlot(win->aiChatSlot, win->hwndAiChatBox, &dh, aiChatVisible);
  
      win->chromeLayout->Layout(Tight({rc.dx, rc.dy}));
-@@ -7877,7 +7898,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7877,7 +7901,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          win->tabColumnSlot,     win->tabsSlot,          win->menuSlot,          win->toolbarTopSlot,
          win->toolbarBottomSlot, win->capMenuSlot,       win->capTabsRow1,       win->capTabsRow2,
          win->sidebarTopSlot,    win->sidebarMiddleSlot, win->sidebarBottomSlot, win->favoritesTabSlot,
@@ -706,7 +767,12 @@ index 5a7b9a4..5a84b47 100644
      for (HwndSlot* s : chromeSlots) {
          ClearSlotDefer(s);
      }
-@@ -7897,6 +7918,9 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7893,10 +7917,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+     // separately (see PositionOverlayToolbar below); don't touch its visibility
+     // here so a relayout doesn't flash it on/off
+     if (updateToolbars && !win->isToolbarOverlay) {
+-        ShowWindow(win->hwndToolbar, win->isToolbarVisible ? SW_SHOW : SW_HIDE);
++        ShowWindow(win->hwndToolbar, showToolbar ? SW_SHOW : SW_HIDE);
      }
  
      dh.End();
@@ -716,7 +782,7 @@ index 5a7b9a4..5a84b47 100644
      SigBarSetVisible(win, showSigBar);
      if (showSigBar) {
          SigBarUpdate(win);
-@@ -8109,6 +8133,7 @@ static void FrameUpdateUi(MainWindow* win) {
+@@ -8109,6 +8136,7 @@ static void FrameUpdateUi(MainWindow* win) {
      }
      if (ui.toolbarDirty) {
          ui.toolbarDirty = false;
@@ -724,7 +790,7 @@ index 5a7b9a4..5a84b47 100644
          if (win->hwndToolbar) {
              RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
          }
-@@ -14013,6 +14038,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+@@ -14013,6 +14041,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
      gfx.FillPath(&br, &path);
  }
  
@@ -743,7 +809,7 @@ index 5a7b9a4..5a84b47 100644
  static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      int button = bi->id;
      if (!bi->visible) {
-@@ -14036,7 +14073,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14036,7 +14076,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
  
      if (isSysButton) {
@@ -752,7 +818,7 @@ index 5a7b9a4..5a84b47 100644
          SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
          gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
-@@ -14077,7 +14114,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14077,7 +14117,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          } else if (isClose && (isHot || isPushed)) {
              iconCol = kColWhite;
          } else {
@@ -761,7 +827,7 @@ index 5a7b9a4..5a84b47 100644
          }
  
          // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
-@@ -14096,7 +14133,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14096,7 +14136,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          int iconPx = DpiScale(kCaptionGlyphDip);
          DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
      } else if (button == CB_MENU) {
@@ -770,7 +836,7 @@ index 5a7b9a4..5a84b47 100644
          gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
          if (win->isMenuOpen) {
-@@ -14110,14 +14147,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14110,14 +14150,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          }
  
          if (buttonRGB != 1) {
@@ -788,7 +854,7 @@ index 5a7b9a4..5a84b47 100644
          u8 r, g, b;
          UnpackColor(c, r, g, b);
          float width = floorf((float)rc.dy / 8.0f);
-@@ -14127,7 +14164,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14127,7 +14167,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
              gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
          }
      } else if (button == CB_SYSTEM_MENU) {
@@ -797,7 +863,7 @@ index 5a7b9a4..5a84b47 100644
          gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
          int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
          int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
-@@ -14287,7 +14324,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14287,7 +14327,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  SetLayout(memDC, 0);
              }
              {
@@ -806,7 +872,7 @@ index 5a7b9a4..5a84b47 100644
                  RECT rcFill = ToRECT(captionArea);
                  HdcFillRect(memDC, ToRect(rcFill), brCap);
                  DeleteObject(brCap);
-@@ -14304,7 +14341,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14304,7 +14344,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  title.dx -= 2 * pad;
                  if (!title.IsEmpty()) {
                      SetBkMode(memDC, TRANSPARENT);
@@ -815,7 +881,7 @@ index 5a7b9a4..5a84b47 100644
                      uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                      if (isRtl) {
                          flags |= DT_RIGHT | DT_RTLREADING;
-@@ -14730,7 +14767,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14730,7 +14770,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
          Rect rc = HwndClientRect(hwnd);
          DoubleBuffer buffer(hwnd, rc);
          HDC memDC = buffer.GetDC();
@@ -824,7 +890,7 @@ index 5a7b9a4..5a84b47 100644
          HdcFillRect(memDC, rc, bg);
          DeleteObject(bg);
          for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
-@@ -14772,7 +14809,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14772,7 +14812,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  

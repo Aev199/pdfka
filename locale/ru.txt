@@ -154,5 +154,11 @@ ru:Попробуйте другое имя файла
 ru:Миниатюры
 :Show as list
 ru:Список
-:Zoom: %s
-ru:Масштаб: %s
+:Zoom
+ru:Масштаб
+:File from a temporary folder
+ru:Файл из временной папки
+:learn more
+ru:подробнее
+:Copy to a permanent folder
+ru:Скопировать в другую папку
