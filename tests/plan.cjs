@@ -75,3 +75,38 @@ for (const obj of [
 const snapXref=snapPdf.length
 snapPdf+='xref\n0 6\n0000000000 65535 f \n'+snapOffsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+snapXref+'\n%%EOF\n'
 require('fs').writeFileSync('Snap-plan.pdf',snapPdf)
+
+// Analytic two-sheet engineering fixture. Geometry is deliberately different
+// on each sheet to detect reuse of a stale page index. Keep the reference
+// contour clear of the dense background so all four vertices are unambiguous.
+function geometrySheet(rect, caption) {
+  let s='0.72 0.78 0.81 RG 0.45 w\n';
+  for(let y=25;y<=130;y+=7) {
+    for(let x=20;x<860;x+=28) {
+      s+=x+' '+y+' m '+(x+10)+' '+(y+5)+' '+(x+18)+' '+(y-5)+' '+(x+24)+' '+y+' c S\n';
+    }
+  }
+  for(let y=465;y<=565;y+=12) {
+    for(let x=20;x<860;x+=35) {
+      s+=x+' '+y+' 25 8 re S\n';
+    }
+  }
+  return s+'q 0.85 0 0.85 RG '+rect+' Q\n0 0 0 rg BT /F 14 Tf 35 175 Td ('+caption+') Tj ET\n';
+}
+const geometry1=geometrySheet('3 w 200 245 400 160 re S','A-01 | 400 x 160 pt | reference contour');
+const geometry2=geometrySheet('2 0 0 2 210 210 cm 1.5 w 0 0 150 100 re S','A-02 | transformed 300 x 200 pt | rotated sheet');
+let geometryPdf='%PDF-1.4\n', geometryOffsets=[];
+for(const obj of [
+  '<< /Type /Catalog /Pages 2 0 R >>',
+  '<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 900 600] /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>',
+  '<< /Length '+geometry1.length+' >>\nstream\n'+geometry1+'endstream',
+  '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 900 600] /Rotate 90 /Contents 7 0 R /Resources << /Font << /F 5 0 R >> >> >>',
+  '<< /Length '+geometry2.length+' >>\nstream\n'+geometry2+'endstream'
+]) {
+  geometryOffsets.push(geometryPdf.length); geometryPdf+=geometryOffsets.length+' 0 obj\n'+obj+'\nendobj\n';
+}
+const geometryXref=geometryPdf.length;
+geometryPdf+='xref\n0 8\n0000000000 65535 f \n'+geometryOffsets.map(x=>String(x).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n'+geometryXref+'\n%%EOF\n';
+require('fs').writeFileSync('Geometry-plan.pdf',geometryPdf);

@@ -514,6 +514,94 @@ try {
         if (!$app.WaitForExit(4000)) { $app.Kill() }
     }
 }
+
+# Validate real native canvas coordinates on two different reference polygons.
+# Sheet 2 contains both an affine content transform and intrinsic PDF rotation.
+# The expected lengths and areas are independent of pixel/DPI quantisation.
+function Get-ReferenceCorners($canvas,$name) {
+    Save-PdfkaWindow $canvas $name 2 | Out-Null
+    $image=[Drawing.Bitmap]::new("$pwd/shots/$name.png")
+    try {
+        $x0=$image.Width; $x1=-1; $y0=$image.Height; $y1=-1
+        for ($y=0;$y -lt $image.Height;$y++) {
+            for ($x=0;$x -lt $image.Width;$x+=2) {
+                $c=$image.GetPixel($x,$y)
+                if ($c.R -gt 150 -and $c.B -gt 150 -and $c.G -lt 80) {
+                    $x0=[Math]::Min($x0,$x); $x1=[Math]::Max($x1,$x)
+                    $y0=[Math]::Min($y0,$y); $y1=[Math]::Max($y1,$y)
+                }
+            }
+        }
+        if (($x1-$x0) -lt 65 -or ($y1-$y0) -lt 65) { throw "Reference contour not found: $name" }
+        # Bounds are at the outside of a 3pt stroke. Click intentionally
+        # slightly inside; snapping must recover the mathematical vertices.
+        return @($x0+2,$y0+2,$x1-2,$y1-2)
+    } finally { $image.Dispose() }
+}
+function Test-ReferencePolygon($canvas,$dock,$corners,$tool,$expected,$name) {
+    if (![Win]::SelectTool($dock,$tool)) { throw "Cannot select geometry tool $tool" }
+    $points=@(
+        @($corners[0],$corners[1]),
+        @($corners[2],$corners[1]),
+        @($corners[2],$corners[3]),
+        @($corners[0],$corners[3]),
+        @($corners[0],$corners[1])
+    )
+    if ($tool -eq 0) { $points=$points[0..1] }
+    foreach ($point in $points) {
+        Move-SnapCursor $canvas $point[0] $point[1] | Out-Null
+        Click-SnapCursor $canvas $point[0] $point[1] | Out-Null
+    }
+    $actual=Read-SnapResult $dock
+    if ($actual -notmatch '^([0-9.]+) pt') { throw "No numeric geometry result: $actual" }
+    $value=[double]::Parse($Matches[1],[Globalization.CultureInfo]::InvariantCulture)
+    if ([Math]::Abs($value-$expected) -gt 0.01) { throw "$name expected $expected, got $actual" }
+    Save-PdfkaWindow $h $name 2 | Out-Null
+    return $value
+}
+$geometryProfile=Join-Path $sample 'geometry'
+New-Item -Type Directory $geometryProfile | Out-Null
+$app=Start-Process .\dist\SumatraPDF.exe -ArgumentList "-for-testing -lang ru -appdata `"$geometryProfile`" -view `"single page`" -zoom fitpage Geometry-plan.pdf" -PassThru
+$geometryResults=@()
+try {
+    Start-Sleep -Seconds 4
+    $app.Refresh()
+    $h=$app.MainWindowHandle
+    if ($h -eq [IntPtr]::Zero) { throw 'No analytical geometry frame' }
+    [void][Win]::SendMessage($h,274,61488,0)
+    Start-Sleep -Milliseconds 800
+    [void][Win]::SendMessage($h,273,560,0)
+    Start-Sleep -Milliseconds 900
+    $dock=[Win]::FindWindowEx($h,0,'PDFKA_MEASUREMENT',0)
+    $canvas=[Win]::FindWindowEx($h,0,'SUMATRA_PDF_CANVAS',0)
+    if ($dock -eq [IntPtr]::Zero -or $canvas -eq [IntPtr]::Zero) { throw 'No analytical geometry controls' }
+    foreach ($page in 1,2) {
+        if ($page -eq 2) {
+            [void][Win]::SendMessage($h,273,259,0)
+            Start-Sleep -Milliseconds 900
+        }
+        $corners=Get-ReferenceCorners $canvas "geometry-sheet-$page"
+        $expectedLength=if ($page -eq 1) { 400 } else { 200 }
+        $expectedPerimeter=if ($page -eq 1) { 1120 } else { 1000 }
+        $expectedArea=if ($page -eq 1) { 64000 } else { 60000 }
+        $length=Test-ReferencePolygon $canvas $dock $corners 0 $expectedLength "geometry-length-$page"
+        $perimeter=Test-ReferencePolygon $canvas $dock $corners 6 $expectedPerimeter "geometry-perimeter-$page"
+        $area=Test-ReferencePolygon $canvas $dock $corners 5 $expectedArea "geometry-area-$page"
+        $geometryResults+=@{page=$page; length_pt=$length; perimeter_pt=$perimeter; area_pt2=$area}
+    }
+    # Return to sheet one: the last completed measurement must be its own area.
+    [void][Win]::SendMessage($h,273,260,0)
+    Start-Sleep -Milliseconds 800
+    if ((Read-SnapResult $dock) -notmatch '^64000\.00 pt') { throw 'Wrong measurement after returning to sheet 1' }
+    Save-PdfkaWindow $h 'geometry-return' 2
+    $geometryResults | ConvertTo-Json | Set-Content 'shots/geometry-results.json' -Encoding utf8
+} finally {
+    if (!$app.HasExited) {
+        $app.CloseMainWindow()
+        if (!$app.WaitForExit(4000)) { $app.Kill() }
+    }
+}
+
 Remove-Item -LiteralPath $sample -Recurse -Force
 
 # Keep the UI smoke test and performance data in the same artifact.
