@@ -535,7 +535,7 @@ function Get-ReferenceCorners($canvas,$name) {
         if (($x1-$x0) -lt 65 -or ($y1-$y0) -lt 65) { throw "Reference contour not found: $name" }
         # Bounds are at the outside of a 3pt stroke. Click intentionally
         # slightly inside; snapping must recover the mathematical vertices.
-        return @($x0+2,$y0+2,$x1-2,$y1-2)
+        return @(($x0+2),($y0+2),($x1-2),($y1-2))
     } finally { $image.Dispose() }
 }
 function Test-ReferencePolygon($canvas,$dock,$corners,$tool,$expected,$name) {
