@@ -132,3 +132,11 @@ ru:Щелчок — добавить, Ctrl+щелчок — удалить.
 ru:Измерение
 :Current scale
 ru:Текущий масштаб
+:Result
+ru:Результат
+:Copy result
+ru:Копировать
+:Result copied
+ru:Результат скопирован
+:Cannot copy result
+ru:Не удалось скопировать результат

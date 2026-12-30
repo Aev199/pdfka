@@ -10,6 +10,17 @@ public class Win {
   [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW",ExactSpelling=true)]
   static extern IntPtr SendText(IntPtr h,int msg,IntPtr w,string text);
   [DllImport("user32.dll")] static extern int GetDlgCtrlID(IntPtr h);
+  public static bool SelectTool(IntPtr dock, int tool) {
+    IntPtr combo = IntPtr.Zero;
+    while ((combo=FindWindowEx(dock,combo,"ComboBox",IntPtr.Zero)) != IntPtr.Zero) {
+      if (SendMessage(combo,0x146,IntPtr.Zero,IntPtr.Zero).ToInt64()!=9) continue;
+      if (SendText(combo,0x158,new IntPtr(-1),"1:500").ToInt64()>=0) continue;
+      if (SendMessage(combo,0x14E,new IntPtr(tool),IntPtr.Zero).ToInt64()!=tool) return false;
+      SendMessage(dock,0x111,new IntPtr((GetDlgCtrlID(combo)&65535) | (1<<16)),combo);
+      return true;
+    }
+    return false;
+  }
   public static bool CheckScale(IntPtr dock, bool select) {
     IntPtr combo = IntPtr.Zero;
     while ((combo=FindWindowEx(dock,combo,"ComboBox",IntPtr.Zero)) != IntPtr.Zero) {
@@ -115,6 +126,20 @@ foreach ($mode in 1,0) {
                     }
                     Start-Sleep -Milliseconds 500
                     Save-PdfkaWindow $h 'dimension' 2
+                    # Clipboard checks run only on the hosted runner with our synthetic document.
+                    if ($env:GITHUB_ACTIONS -eq 'true') {
+                        $copyPoint = (26 -shl 16) + ($panel[2] - $panel[0] - 52)
+                        [Win]::SendMessage($dock,512,0,$copyPoint)
+                        [Win]::SendMessage($dock,513,1,$copyPoint)
+                        [Win]::SendMessage($dock,514,0,$copyPoint)
+                        Start-Sleep -Milliseconds 300
+                        Save-PdfkaWindow $h 'copied' 2
+                        if ((Get-Clipboard -Raw) -notmatch '\d+[.,]?\d* m') { throw 'Missing dimension in clipboard' }
+                    }
+                    if (![Win]::SelectTool($dock,4)) { throw 'Cannot select calibration' }
+                    Start-Sleep -Milliseconds 400
+                    Save-PdfkaWindow $h 'calibration' 2
+                    if (![Win]::SelectTool($dock,0)) { throw 'Cannot restore length tool' }
                 }
                 if (![Win]::CheckScale($dock,$false)) { throw "Lost scale 1:500 on pass $pass" }
                 if ($pass -eq 2) {
