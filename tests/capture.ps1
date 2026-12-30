@@ -533,7 +533,9 @@ function Get-ReferenceCorners($canvas,$name) {
         for ($y=0;$y -lt $image.Height;$y++) {
             for ($x=0;$x -lt $image.Width;$x+=2) {
                 $c=$image.GetPixel($x,$y)
-                if ($c.R -gt 150 -and $c.B -gt 150 -and $c.G -lt 80) {
+                # Reference stroke is 0.85 0 0.85 RGB. Reject the
+                # subpixel-coloured link text in the navigation notification.
+                if ($c.R -ge 200 -and $c.B -ge 200 -and $c.G -lt 80 -and [Math]::Abs([int]$c.R - [int]$c.B) -le 2) {
                     $x0=[Math]::Min($x0,$x); $x1=[Math]::Max($x1,$x)
                     $y0=[Math]::Min($y0,$y); $y1=[Math]::Max($y1,$y)
                 }
