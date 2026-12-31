@@ -4,7 +4,14 @@ using System;
 using System.Runtime.InteropServices;
 public class Win {
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
-  [DllImport("user32.dll")] public static extern IntPtr GetLastActivePopup(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, uint cmd);
+  public static IntPtr OpenDialog(IntPtr owner) {
+    IntPtr dialog = IntPtr.Zero;
+    while ((dialog = FindWindowEx(IntPtr.Zero, dialog, "#32770", IntPtr.Zero)) != IntPtr.Zero) {
+      if (GetWindow(dialog, 4) == owner && IsWindowVisible(dialog)) return dialog; // GW_OWNER
+    }
+    return IntPtr.Zero;
+  }
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,[Out] int[] rect);
   [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent,IntPtr prev,string cls,IntPtr title);
@@ -321,11 +328,21 @@ foreach ($scene in 'tabs','home') {
                 if ($y -ge $bmp.Height) { throw 'No open document button' }
                 $pt = (($y+15) -shl 16) + [int]($bmp.Width/2)
             } finally { $bmp.Dispose() }
-            [Win]::PostMessage($view,513,1,$pt)
-            [Win]::PostMessage($view,514,0,$pt)
-            Start-Sleep -Seconds 2
-            $dialog = [Win]::GetLastActivePopup($frameH)
-            if ($dialog -eq $frameH -or ![Win]::IsWindowVisible($dialog)) { throw 'Home click did not open dialog' }
+            if ([Win]::OpenDialog($frameH) -ne [IntPtr]::Zero) { throw 'Unexpected dialog before Home click' }
+            [Win]::SendMessage($view,512,0,$pt)
+            if (![Win]::PostMessage($view,513,1,$pt) -or ![Win]::PostMessage($view,514,0,$pt)) {
+                throw 'Cannot send the Home click'
+            }
+            # Shell startup and activation can lag on hosted runners. Require the visible
+            # standard dialog owned by this frame, without accepting an unrelated popup.
+            $wait = [Diagnostics.Stopwatch]::StartNew()
+            do {
+                Start-Sleep -Milliseconds 100
+                if ($app.HasExited) { throw "Home closed before file selection, exit code $($app.ExitCode)" }
+                $dialog = [Win]::OpenDialog($frameH)
+            } while ($dialog -eq [IntPtr]::Zero -and $wait.ElapsedMilliseconds -lt 12000)
+            if ($dialog -eq [IntPtr]::Zero) { throw 'Home click did not open a visible file dialog within 12 s' }
+            Write-Host "Home dialog visible after $($wait.ElapsedMilliseconds) ms"
             [Win]::PostMessage($dialog,16,0,0)
             Start-Sleep -Milliseconds 500
         }
