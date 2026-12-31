@@ -16,8 +16,10 @@ from test_callout import find_editor
 NEW = "Проверено 2027"
 LINE = re.compile(r"(\d+) (\w+) bbox=([^ ]+) bg=(\d) size=([^ ]+) text='(.*)'")
 
-def fixture(path):
+def fixture(path, stroke=False):
     stream = b"BT /F1 18 Tf 72 700 Td (Original text) Tj ET\nBT /F1 18 Tf 72 650 Td (Keep this line) Tj ET\n0.2 0.4 0.8 rg 72 400 150 70 re f\n"
+    if stroke:
+        stream = stream.replace(b"0.2 0.4 0.8 rg", b"0.2 0.4 0.8 RG 1 w").replace(b"re f", b"re S")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -76,7 +78,7 @@ def check_plan(ce, items, invoke, idle, h, original):
     return moved
 
 
-def run(u, pdf, profile, reopened=None, *, plan=False):
+def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False):
     profile.mkdir()
     name = "pdfka-content-" + uuid.uuid4().hex
     proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
@@ -114,6 +116,72 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             canvas = u.FindWindowExW(h, None, "SUMATRA_PDF_CANVAS", None)
             assert canvas
             original = items()
+            rc = W.RECT()
+            ribbon = u.FindWindowExW(h,None,"PDFKA_WORKSPACE",None)
+            assert ribbon
+            def press(control,button):
+                dump = request(pipe,74,["ribbon",0,0])
+                match = re.search(rf"{control}={button} rect=(\d+,\d+,\d+,\d+)",dump)
+                assert match, dump
+                x,y,w,height = map(int,match[1].split(","))
+                assert w>0 and height>0
+                x += w//2
+                y += height//2
+                assert u.GetWindowRect(ribbon,C.byref(rc))
+                u.SetCursorPos(rc.left+x,rc.top+y)
+                for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
+                    u.SendMessageW(ribbon,msg,wp,(y<<16)|x)
+                idle()
+
+            def paint_state():
+                dump = request(pipe,74,["ribbon",0,0])
+                m = re.search(r"paint=(-?\d+) width=(-?[\d.]+)", dump)
+                assert m, dump
+                return int(m[1]), float(m[2])
+
+            if stroke:
+                shape = next(e for e in original if e[1] == "path")
+                invoke("CmdToggleEditContent")
+                def select_path():
+                    ce("select",1,shape[0])
+                    idle()
+                    return paint_state()
+                initial = select_path()
+                if reopened is not None:
+                    assert (original, initial) == reopened, (original, initial, reopened)
+                    capture(h,"content-style-reopened")
+                    return
+                assert initial[1] == 1 and initial[0] >= 0, initial
+                request(pipe,181,["2,5"])
+                press("property",2)
+                assert select_path() == (initial[0],2.5)
+                invoke("CmdUndo")
+                assert select_path() == initial
+                invoke("CmdRedo")
+                assert select_path() == (initial[0],2.5)
+                press("property",1)
+                dump = request(pipe,74,["ribbon",0,0])
+                swatch = re.search(r"[=;][^:;\n]+:(-?\d+),(-?\d+),(\d+),(\d+):0",dump)
+                popup = u.FindWindowExW(None,None,"SumatraAnnotColorPopup",None)
+                assert popup and swatch, dump
+                assert u.GetWindowRect(popup,C.byref(rc))
+                x,y,w,dy = map(int,swatch.groups())
+                x += w//2
+                y += dy//2
+                u.SetCursorPos(x,y)
+                for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
+                    u.SendMessageW(popup,msg,wp,((y-rc.top)<<16)|(x-rc.left))
+                time.sleep(.3)
+                idle()
+                styled = select_path()
+                assert styled[0] >= 0 and styled[0] != initial[0] and styled[1] == 2.5, (initial,styled,dump)
+                after = items()
+                assert [e for e in original if e[1]=="text"] == [e for e in after if e[1]=="text"]
+                capture(h,"content-style")
+                invoke("CmdToggleEditContent")
+                invoke("CmdSaveAnnotations")
+                return after, styled
+
             if reopened is not None:
                 assert original == reopened, (original, reopened)
                 capture(h, "plan-reopened" if plan else "content-reopened")
@@ -132,7 +200,6 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             capture(h, "content-text-selected")
             x,y,w,height = map(int,ce("selrect").split()[1:])
             pos = (x+w//2,y+height//2)
-            rc = W.RECT()
             assert u.GetWindowRect(canvas,C.byref(rc))
             u.SetCursorPos(rc.left+pos[0],rc.top+pos[1])
             lp = (pos[1]<<16)|pos[0]
@@ -155,22 +222,6 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             assert any(e[4].replace("\u00a0", " ") == NEW for e in changed) and not any(e[4] == text[4] for e in changed), changed
             assert neighbor in changed and shape in changed, changed
 
-            ribbon = u.FindWindowExW(h,None,"PDFKA_WORKSPACE",None)
-            assert ribbon
-            def press(control,button):
-                dump = request(pipe,74,["ribbon",0,0])
-                match = re.search(rf"{control}={button} rect=(\d+,\d+,\d+,\d+)",dump)
-                assert match, dump
-                x,y,w,height = map(int,match[1].split(","))
-                assert w>0 and height>0
-                x += w//2
-                y += height//2
-                assert u.GetWindowRect(ribbon,C.byref(rc))
-                u.SetCursorPos(rc.left+x,rc.top+y)
-                for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
-                    u.SendMessageW(ribbon,msg,wp,(y<<16)|x)
-                idle()
-
             def resize_text(button, before, delta):
                 line = next(e for e in before if e[1]=="text" and e!=neighbor)
                 ce("select",1,line[0])
@@ -181,6 +232,41 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
                 assert abs(float(updated[3])-float(line[3])-delta)<0.05, (line,updated)
                 assert after == [updated if e==line else e for e in before], after
                 return after
+
+            def check_format_layout(is_text):
+                # Revisit both ribbons while the same object remains selected.
+                for _ in range(2):
+                    dump = request(pipe,74,["ribbon",0,0])
+                    assert "active=6" in dump, dump
+                    assert not re.search(r"^(?:action|group)=",dump,re.M), dump
+                    sizes = re.findall(r"^sizebutton=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)",dump,re.M)
+                    rotates = re.findall(r"^rotate=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)",dump,re.M)
+                    assert {int(m[0]) for m in sizes} == ({0,1} if is_text else set()), dump
+                    assert {int(m[0]) for m in rotates} == {0,1}, dump
+                    props = re.findall(r"^property=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)",dump,re.M)
+                    assert {int(m[0]) for m in props} == ({0} if is_text else {1}), dump
+                    rects = [tuple(map(int,m[1:])) for m in sizes+rotates+props]
+                    for i,(x,y,w,hgt) in enumerate(rects):
+                        assert w>0 and hgt>0, dump
+                        for bx,by,bw,bh in rects[i+1:]:
+                            assert x+w<=bx or bx+bw<=x or y+hgt<=by or by+bh<=y, dump
+                    press("tab",0)
+                    home = request(pipe,74,["ribbon",0,0])
+                    assert "active=0" in home and "action=" in home and "group=" in home, home
+                    assert not re.search(r"^(?:sizebutton|rotate|property)=",home,re.M), home
+                    press("tab",6)
+
+            ce("select",1,text[0])
+            idle()
+            check_format_layout(True)
+            request(pipe,181,["21,5"])
+            press("property",0)
+            precise = items()
+            assert abs(float(next(e[3] for e in precise if e[1]=="text" and e!=neighbor))-21.5)<.05, precise
+            assert neighbor in precise and shape in precise
+            capture(h,"content-size-precise")
+            invoke("CmdUndo")
+            assert items()==changed
 
             enlarged = resize_text(1,changed,1)
             capture(h,"content-size-increased")
@@ -195,6 +281,7 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             ce("select",1,shape[0])
             idle()
             assert "sizebutton=" not in request(pipe,74,["ribbon",0,0])
+            check_format_layout(False)
             capture(h, "content-vector-selected")
             press("tab",0)
             assert "active=0" in request(pipe,74,["ribbon",0,0])
@@ -291,6 +378,10 @@ if __name__ == "__main__":
         u = api()
         result = run(u,pdf,root/"first")
         run(u,pdf,root/"second",result)
+        stroke = root/"stroke.pdf"
+        fixture(stroke, stroke=True)
+        styled = run(u,stroke,root/"style-first",stroke=True)
+        run(u,stroke,root/"style-second",styled,stroke=True)
         subprocess.run(["node", str(Path(__file__).with_name("plan.cjs").resolve())],
                        cwd=root, check=True)
         drawing = root/"Site-plan.pdf"

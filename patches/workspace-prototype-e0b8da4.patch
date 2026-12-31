@@ -1806,7 +1806,7 @@ index 5a7b9a4..22a6a37 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..f0fde4c 100644
+index 567a088..c3b9adf 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -38,6 +38,7 @@
@@ -1981,7 +1981,7 @@ index 567a088..f0fde4c 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2803,668 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2803,760 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -2057,6 +2057,13 @@ index 567a088..f0fde4c 100644
 +            if (HasFlag(vwfFocused)) ctx.gfx->DrawRect(ctx.bounds, kPdfkaInk, DpiScale(1));
 +        } else {
 +            VirtButton::Paint(paint);
++        }
++        auto* toolbar = ownerWin ? ownerWin->toolbarVirt : nullptr;
++        if (toolbar && this == toolbar->colorButton && toolbar->pathColor >= 0) {
++            Rect r = ctx.bounds;
++            int pad = DpiScale(6);
++            ctx.gfx->FillRect({r.x + pad, r.Bottom() - DpiScale(4), std::max(1, r.dx - 2 * pad), DpiScale(3)},
++                              (Color)toolbar->pathColor);
 +        }
 +        auto* px = !IsEnabled() ? muted : (light && selected ? selectedGlyph : glyph);
 +        Rect r = ctx.bounds;
@@ -2221,10 +2228,11 @@ index 567a088..f0fde4c 100644
 +    };
 +    bool showFormat = tb->selectionKindPdfka != 0 && IsContentEditOn(win);
 +    if (tb->formatTab) setVisibility(tb->formatTab, showFormat ? Visibility::Visible : Visibility::Collapse);
++    bool styling = showFormat && tb->formatActive && tb->selectionKindPdfka == 2 && tb->pathColor >= 0;
 +    bool sizing = showFormat && tb->formatActive && tb->selectionKindPdfka == 1 && tb->selectionSizePdfka > 0;
 +    // The virtual host paints registered children even when their layout is collapsed.
 +    if (len(tb->workspaceGroupLabels) == WorkspaceGroupCount + 2) {
-+        setVisibility(tb->workspaceGroupLabels[0], sizing ? Visibility::Visible : Visibility::Collapse);
++        setVisibility(tb->workspaceGroupLabels[0], sizing || styling ? Visibility::Visible : Visibility::Collapse);
 +        setVisibility(tb->workspaceGroupLabels[1], showFormat && tb->formatActive ? Visibility::Visible : Visibility::Collapse);
 +        for (int i = 0; i < WorkspaceGroupCount; ++i) {
 +            setVisibility(tb->workspaceGroupLabels[i + 2], kWorkspaceGroups[i].tab == tb->workspaceTab ?
@@ -2234,7 +2242,10 @@ index 567a088..f0fde4c 100644
 +    for (auto* b : tb->rotateButtons) {
 +        if (b) setVisibility(b, showFormat && tb->formatActive ? Visibility::Visible : Visibility::Collapse);
 +    }
-+    if (tb->sizeGroup) setVisibility(tb->sizeGroup, sizing ? Visibility::Visible : Visibility::Collapse);
++    if (tb->exactSize) setVisibility(tb->exactSize, sizing ? Visibility::Visible : Visibility::Collapse);
++    if (tb->colorButton) setVisibility(tb->colorButton, styling ? Visibility::Visible : Visibility::Collapse);
++    if (tb->widthButton) setVisibility(tb->widthButton, styling && tb->pathWidth >= 0 ? Visibility::Visible : Visibility::Collapse);
++    if (tb->sizeGroup) setVisibility(tb->sizeGroup, sizing || styling ? Visibility::Visible : Visibility::Collapse);
 +    if (tb->rotateGroup) setVisibility(tb->rotateGroup, showFormat && tb->formatActive ? Visibility::Visible : Visibility::Collapse);
 +    for (auto* b : tb->pdfkaSizeButtons) {
 +        if (b) setVisibility(b, sizing ? Visibility::Visible : Visibility::Collapse);
@@ -2285,12 +2296,20 @@ index 567a088..f0fde4c 100644
 +        Rect r = b->BoundsInWindow();
 +        out.Append(fmt("sizebutton=%d rect=%d,%d,%d,%d\n", i, r.x, r.y, r.dx, r.dy));
 +    }
-+    if (tb->formatActive) {
-+        for (int i = 0; i < 2; ++i) {
-+            if (!tb->rotateButtons[i]) continue;
-+            Rect r = tb->rotateButtons[i]->BoundsInWindow();
-+            out.Append(fmt("rotate=%d rect=%d,%d,%d,%d\n", i, r.x, r.y, r.dx, r.dy));
-+        }
++    auto dumpButton = [&](VirtCtrl* b, int id) {
++        if (!b || b->GetVisibility() != Visibility::Visible) return;
++        Rect r = b->BoundsInWindow();
++        out.Append(fmt("property=%d rect=%d,%d,%d,%d\n", id, r.x, r.y, r.dx, r.dy));
++    };
++    dumpButton(tb->exactSize, 0);
++    dumpButton(tb->colorButton, 1);
++    dumpButton(tb->widthButton, 2);
++    out.Append(fmt("paint=%d width=%.4f\n", tb->pathColor, (double)tb->pathWidth));
++    out.Append(AnnotColorPopupStateTemp());
++    for (int i = 0; i < 2; ++i) {
++        if (!tb->rotateButtons[i] || tb->rotateButtons[i]->GetVisibility() != Visibility::Visible) continue;
++        Rect r = tb->rotateButtons[i]->BoundsInWindow();
++        out.Append(fmt("rotate=%d rect=%d,%d,%d,%d\n", i, r.x, r.y, r.dx, r.dy));
 +    }
 +    out.Append(fmt("active=%d\n", tb->formatActive ? (int)WorkspaceTabCount : tb->workspaceTab));
 +    out.Append(fmt("modes content=%d markup=%d measure=%d\n", IsContentEditOn(win) ? 1 : 0,
@@ -2345,8 +2364,34 @@ index 567a088..f0fde4c 100644
 +}
 +
 +bool PdfkaRotateSelection(MainWindow*, bool);
-+bool PdfkaStepTextSize(MainWindow*, int);
-+static constexpr int kPdfkaSizeId = kWorkspaceTabId + WorkspaceTabCount + 10;
++bool PdfkaSetTextSize(MainWindow*, float);
++bool PdfkaStyleSelection(MainWindow*, int, float);
++
++static void PdfkaApplySize(MainWindow* win, Str text) {
++    if (!IsMainWindowValidAndNotClosing(win) || !len(text)) return;
++    float pt = WorkspaceMeasurement(text.s, len(text), 1, 512);
++    if (pt < 0) {
++        ShowWarningNotification(win, WorkspaceLabel("Enter 1 to 512 pt", "Введите кегль от 1 до 512 пт"), kNotif5SecsTimeOut);
++        return;
++    }
++    PdfkaSetTextSize(win, pt);
++}
++
++static void PdfkaApplyWidth(MainWindow* win, Str text) {
++    if (!IsMainWindowValidAndNotClosing(win) || !len(text)) return;
++    float width = WorkspaceMeasurement(text.s, len(text), 0.01f, 1000);
++    if (width < 0) {
++        ShowWarningNotification(win, WorkspaceLabel("Enter 0.01 to 1000", "Введите толщину от 0,01 до 1000"), kNotif5SecsTimeOut);
++        return;
++    }
++    if (win->toolbarVirt && win->toolbarVirt->pathWidth != width) PdfkaStyleSelection(win, -1, width);
++}
++
++static void PdfkaApplyPathColor(MainWindow* win, Color color) {
++    if (!IsMainWindowValidAndNotClosing(win) || IsSpecialColor(color)) return;
++    PdfkaStyleSelection(win, (int)(color & 0xffffff), 0);
++}
++
 +static void OnWorkspaceButtonClicked(MainWindow* win, VirtMouseEvent* ev) {
 +    VirtCtrl* w = ev->target;
 +    ToolbarVirt* tb = win ? win->toolbarVirt : nullptr;
@@ -2359,7 +2404,27 @@ index 567a088..f0fde4c 100644
 +    }
 +    if (w->id == kPdfkaSizeId || w->id == kPdfkaSizeId + 1) {
 +        ev->didHandle = true;
-+        PdfkaStepTextSize(win, w->id == kPdfkaSizeId ? -1 : 1);
++        PdfkaSetTextSize(win, tb->selectionSizePdfka + (w->id == kPdfkaSizeId ? -1.f : 1.f));
++        return;
++    }
++    if (w == tb->exactSize || w == tb->widthButton || w == tb->colorButton) {
++        ev->didHandle = true;
++        if (!tb->formatActive || w->GetVisibility() != Visibility::Visible) return;
++        if (w == tb->exactSize) {
++            ShowDocumentTextDialog(win, WorkspaceLabel("Font size", "Кегль"), WorkspaceLabel("Size (pt)", "Размер, пт"),
++                                   fmt("%.2f", (double)tb->selectionSizePdfka), MkFunc1(PdfkaApplySize, win));
++        } else if (w == tb->widthButton) {
++            ShowDocumentTextDialog(win, WorkspaceLabel("Line width", "Толщина линии"),
++                                   WorkspaceLabel("PDF units", "Единицы PDF"),
++                                   fmt("%.4f", (double)tb->pathWidth), MkFunc1(PdfkaApplyWidth, win));
++        } else {
++            Rect anchor = w->BoundsInWindow();
++            Rect host = tb->workspaceHost->ScreenRect();
++            anchor.x += host.x;
++            anchor.y += host.y;
++            ShowAnnotColorPopup(win, anchor, (Color)tb->pathColor, false, WorkspaceLabel("Path color", "Цвет контура"),
++                                MkFunc1(PdfkaApplyPathColor, win));
++        }
 +        return;
 +    }
 +    if (w->id >= kWorkspaceRailId && w->id < kWorkspaceRailId + kWorkspaceRailCount) {
@@ -2381,7 +2446,7 @@ index 567a088..f0fde4c 100644
 +        bool format = w == tb->formatTab;
 +        if (format && !tb->formatActive) tb->formatReturnTab = tb->workspaceTab;
 +        tb->formatActive = format;
-+        tb->workspaceTab = format ? (int)WorkspaceEdit : w->id - kWorkspaceTabId;
++        tb->workspaceTab = w->id - kWorkspaceTabId;
 +        UpdateWorkspaceToolbar(win, &ctx);
 +        tb->workspaceHost->Relayout();
 +        tb->workspaceHost->Invalidate(true);
@@ -2401,19 +2466,32 @@ index 567a088..f0fde4c 100644
 +
 +static bool WorkspacePrototypeEnabled();
 +
-+int PdfkaSelectionInfo(MainWindow*, float&, float&, float&);
++int PdfkaSelectionInfo(MainWindow*, float&, float&, float&, int&, float&);
++
++static void UpdatePdfkaProperties(ToolbarVirt* tb) {
++    if (!tb->exactSize || len(tb->workspaceGroupLabels) < 2) return;
++    tb->workspaceGroupLabels[0]->SetText(tb->selectionKindPdfka == 2 ? WorkspaceLabel("Appearance", "Оформление")
++                                                                    : WorkspaceLabel("Font size", "Кегль"));
++    tb->exactSize->SetText(fmt("%.2f", (double)tb->selectionSizePdfka));
++    tb->widthButton->SetText(fmt(WorkspaceLabel("Width %.2f", "Толщина %.2f").s, (double)tb->pathWidth));
++    tb->pdfkaSizeButtons[0]->SetIsEnabled(tb->selectionSizePdfka >= 2);
++    tb->pdfkaSizeButtons[1]->SetIsEnabled(tb->selectionSizePdfka <= 511);
++}
 +
 +void PdfkaSyncSelection(MainWindow* win) {
 +    auto* tb = win->toolbarVirt;
 +    if (!tb || !tb->workspaceHost) return;
 +    float w = 0, h = 0, pt = 0;
-+    int kind = PdfkaSelectionInfo(win, w, h, pt);
++    int color = -1;
++    float width = -1;
++    int kind = PdfkaSelectionInfo(win, w, h, pt, color, width);
 +    if (kind == tb->selectionKindPdfka && w == tb->selectionWidthPdfka &&
-+        h == tb->selectionHeightPdfka && pt == tb->selectionSizePdfka) return;
++        h == tb->selectionHeightPdfka && pt == tb->selectionSizePdfka &&
++        color == tb->pathColor && width == tb->pathWidth) return;
 +    if (kind && kind != tb->selectionKindPdfka) {
 +        if (!tb->formatActive) tb->formatReturnTab = tb->workspaceTab;
 +        tb->formatActive = true;
-+        tb->workspaceTab = WorkspaceEdit;
++        tb->workspaceTab = WorkspaceTabCount;
 +    } else if (!kind && tb->formatActive) {
 +        tb->workspaceTab = tb->formatReturnTab;
 +        tb->formatActive = false;
@@ -2422,12 +2500,11 @@ index 567a088..f0fde4c 100644
 +    tb->selectionWidthPdfka = w;
 +    tb->selectionHeightPdfka = h;
 +    tb->selectionSizePdfka = pt;
++    tb->pathColor = color;
++    tb->pathWidth = width;
++    UpdatePdfkaProperties(tb);
 +    AppCommandCtx ctx = NewAppCommandCtx(win, Point{0, 0});
 +    UpdateWorkspaceToolbar(win, &ctx);
-+    for (int i = 0; i < 2; ++i) {
-+        auto* b = tb->pdfkaSizeButtons[i];
-+        if (b) b->SetIsEnabled(i ? pt <= 511 : pt >= 2);
-+    }
 +    tb->workspaceHost->Relayout();
 +    ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
 +    tb->workspaceHost->Invalidate(true);
@@ -2466,12 +2543,6 @@ index 567a088..f0fde4c 100644
 +    box.y += dy;
 +    auto dims = fmt("%.1f × %.1f pt", (double)tb->selectionWidthPdfka, (double)tb->selectionHeightPdfka);
 +    ev->gfx->DrawText(dims, box, gfxTextVCenter, font, ink);
-+    if (kind == 1 && tb->selectionSizePdfka > 0 && space >= DpiScale(210)) {
-+        box.y -= dy;
-+        box.x += DpiScale(70);
-+        box.dx -= DpiScale(70);
-+        ev->gfx->DrawText(fmt("%.1f pt", (double)tb->selectionSizePdfka), box, gfxTextVCenter, font, ink);
-+    }
 +}
 +
 +static ILayout* BuildWorkspaceRow(MainWindow* win, int padX) {
@@ -2516,8 +2587,24 @@ index 567a088..f0fde4c 100644
 +        pair->alignCross = CrossAxisAlign::CrossCenter;
 +        pair->minDy = DpiScale(54);
 +        pair->gap = DpiScale(3);
++        auto property = [&](int id, Str label, Str tip) {
++            auto* b = new WorkspaceButton(label, tb->platformFont);
++            b->ownerWin = win;
++            b->id = kPdfkaSizeId + 4 + id;
++            b->cornerRadius = DpiScale(4);
++            b->textPadding = DpiScaledInsets(6);
++            b->SetTooltip(tip);
++            b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
++            ApplyToolbarItemColors(b);
++            pair->AddChild(b);
++            b->SetVisibility(Visibility::Collapse);
++            return b;
++        };
 +        for (int i = 0; i < 2; ++i) {
-+            Str label = g ? (i ? StrL("↷ 90°") : StrL("↶ 90°")) : (i ? StrL("A+") : StrL("A−"));
++            if (!g && i == 1) {
++                tb->exactSize = property(0, StrL("18.00"), WorkspaceLabel("Set font size", "Задать кегль в пунктах"));
++            }
++            Str label = g ? (i ? StrL("↷ 90°") : StrL("↶ 90°")) : (i ? StrL("+") : StrL("−"));
 +            auto* b = new WorkspaceButton(label, tb->platformFont);
 +            b->ownerWin = win;
 +            b->id = kPdfkaSizeId + g * 2 + i;
@@ -2530,6 +2617,10 @@ index 567a088..f0fde4c 100644
 +            if (!g) tb->pdfkaSizeButtons[i] = b;
 +            else tb->rotateButtons[i] = b;
 +            pair->AddChild(b);
++        }
++        if (!g) {
++            tb->colorButton = property(1, WorkspaceLabel("Color", "Цвет"), WorkspaceLabel("Path color", "Цвет контура"));
++            tb->widthButton = property(2, WorkspaceLabel("Width", "Толщина"), WorkspaceLabel("Line width", "Толщина линии"));
 +        }
 +        auto* caption = NewVirtText({
 +            .s = g ? WorkspaceLabel("Rotation", "Поворот") : WorkspaceLabel("Font size", "Кегль"),
@@ -2640,6 +2731,7 @@ index 567a088..f0fde4c 100644
 +    ribbon->AddChild(tabs);
 +    ribbon->AddChild(row);
 +    tb->workspaceContainer = new Padding(ribbon, Insets{DpiScale(3), padX, DpiScale(3), padX});
++    UpdatePdfkaProperties(tb);
 +    RefreshWorkspaceColors(win);
 +    // Defer document availability checks until the normal toolbar update,
 +    // after the host has installed the layout.
@@ -2650,7 +2742,7 @@ index 567a088..f0fde4c 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3477,17 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3569,18 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2658,6 +2750,7 @@ index 567a088..f0fde4c 100644
 +    VecReset(tb->workspaceItems);
 +    tb->rotateButtons[0] = tb->rotateButtons[1] = nullptr;
 +    tb->formatTab = nullptr;
++    tb->exactSize = tb->colorButton = tb->widthButton = nullptr;
 +    tb->sizeGroup = tb->rotateGroup = nullptr;
 +    tb->pdfkaSizeButtons[0] = tb->pdfkaSizeButtons[1] = nullptr;
 +    VecReset(tb->workspaceTabs);
@@ -2668,7 +2761,7 @@ index 567a088..f0fde4c 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3497,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3590,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2677,7 +2770,7 @@ index 567a088..f0fde4c 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3585,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3678,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2686,7 +2779,7 @@ index 567a088..f0fde4c 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3601,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3694,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2709,7 +2802,7 @@ index 567a088..f0fde4c 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3664,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3757,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2719,7 +2812,7 @@ index 567a088..f0fde4c 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3680,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3773,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2733,7 +2826,7 @@ index 567a088..f0fde4c 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3708,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3801,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2742,7 +2835,7 @@ index 567a088..f0fde4c 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3744,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3837,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2766,7 +2859,7 @@ index 567a088..f0fde4c 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3796,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3889,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2778,7 +2871,7 @@ index 567a088..f0fde4c 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3826,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3919,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2792,7 +2885,7 @@ index 567a088..f0fde4c 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3871,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3964,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2815,7 +2908,7 @@ index 567a088..f0fde4c 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3896,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3989,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2843,7 +2936,7 @@ index 567a088..f0fde4c 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +4054,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +4147,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2855,7 +2948,7 @@ index 567a088..f0fde4c 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +4094,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +4187,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2888,7 +2981,7 @@ index 567a088..f0fde4c 100644
 +    return DpiScale(compact ? 40 : 72);
 +}
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..180953d 100644
+index 1d87d0b..129f9bf 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
 @@ -19,11 +19,18 @@ struct VirtText;
@@ -2918,7 +3011,7 @@ index 1d87d0b..180953d 100644
  void TogglePdfAnnotationsToolbar(MainWindow*);
  void EnablePdfAnnotationsToolbar(MainWindow*);
  int ToolbarIconSize();
-@@ -148,6 +156,33 @@ struct ToolbarVirt {
+@@ -148,6 +156,38 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
@@ -2933,6 +3026,11 @@ index 1d87d0b..180953d 100644
 +    float selectionWidthPdfka = 0;
 +    float selectionHeightPdfka = 0;
 +    float selectionSizePdfka = 0;
++    int pathColor = -1;
++    float pathWidth = -1;
++    VirtText* exactSize = nullptr;
++    VirtText* colorButton = nullptr;
++    VirtText* widthButton = nullptr;
 +    bool pdfkaContentEdit = false;
 +    bool pdfkaMarkup = false;
 +    bool pdfkaCompact = false;
@@ -2954,10 +3052,10 @@ index 1d87d0b..180953d 100644
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..c30ec76
+index 0000000..51c30c7
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,208 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -3103,7 +3201,36 @@ index 0000000..c30ec76
 +constexpr int kWorkspaceActionId = CmdLast + 24;
 +constexpr int kWorkspaceRailId = kWorkspaceActionId + kWorkspaceActionCount;
 +constexpr int kWorkspaceTabId = kWorkspaceRailId + kWorkspaceRailCount;
-+static_assert(kWorkspaceTabId + WorkspaceTabCount <= CmdFirstCustom);
++constexpr int kPdfkaSizeId = kWorkspaceTabId + WorkspaceTabCount + 1;
++static_assert(kPdfkaSizeId + 7 <= CmdFirstCustom);
++
++// Parse only a positive decimal measurement. Russian and English keyboards
++// use different decimal separators. Reject partial input, exponents and overflow.
++inline float WorkspaceMeasurement(const char* s, int n, float lo, float hi) {
++    if (!s || n <= 0 || n > 32) return -1;
++    int i = 0;
++    while (i < n && s[i] == ' ') ++i;
++    double value = 0, place = 0;
++    bool digit = false;
++    for (; i < n && s[i] != ' '; ++i) {
++        char c = s[i];
++        if ((c == ',' || c == '.') && !place) {
++            place = 0.1;
++            continue;
++        }
++        if (c < '0' || c > '9') return -1;
++        digit = true;
++        if (place) {
++            value += (c - '0') * place;
++            place *= 0.1;
++        } else {
++            value = value * 10 + c - '0';
++        }
++    }
++    while (i < n && s[i] == ' ') ++i;
++    float result = (float)value;
++    return digit && i == n && result >= lo && result <= hi ? result : -1;
++}
 +
 +constexpr bool WorkspaceShowRail(int width, int height, int minWidth, int minHeight) {
 +    return width >= minWidth && height >= minHeight;
@@ -4350,18 +4477,16 @@ index 173e963..6854c03 100644
      auto* col = GetCommandArg(cmd, kCmdArgColor);
      if (col && col->colorVal.parsedOk) {
 diff --git a/src/shared/ContentEditCommon.cpp b/src/shared/ContentEditCommon.cpp
+index f649a8b..eeef8e9 100644
 --- a/src/shared/ContentEditCommon.cpp
 +++ b/src/shared/ContentEditCommon.cpp
-@@ -944,6 +944,56 @@
-     m.e = (b.x - a.x) / dist * step;
-     m.f = (b.y - a.y) / dist * step;
-     TransformSelected(st, m);
+@@ -947,3 +947,75 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
      ScheduleRepaint(win, 0);
      return true;
  }
 +
 +// Read the same cached element used by the selection overlay.
-+int PdfkaSelectionInfo(MainWindow* win, float& width, float& height, float& size) {
++int PdfkaSelectionInfo(MainWindow* win, float& width, float& height, float& size, int& color, float& lineWidth) {
 +    auto* st = GetState(win);
 +    if (!st || !st->on || st->selIdx < 0) return 0;
 +    auto* el = GetElem(st, st->selPage, st->selIdx);
@@ -4370,18 +4495,21 @@ diff --git a/src/shared/ContentEditCommon.cpp b/src/shared/ContentEditCommon.cpp
 +    height = el->bbox.dy;
 +    size = el->fontSize;
 +    if (el->kind == PdfElemKind::Text) return 1;
-+    if (el->kind == PdfElemKind::Path) return 2;
++    if (el->kind == PdfElemKind::Path) {
++        if (el->pathStroke || el->pathFill) color = (int)el->color;
++        if (el->pathStroke) lineWidth = el->lineWidth;
++        return 2;
++    }
 +    if (el->kind == PdfElemKind::Image) return 3;
 +    return 4;
 +}
 +
-+bool PdfkaStepTextSize(MainWindow* win, int step) {
++bool PdfkaSetTextSize(MainWindow* win, float target) {
 +    auto* st = GetState(win);
 +    if (!st || !st->on || st->editing || st->pressed || st->selIdx < 0 || !CanEditContent(win)) return false;
 +    auto* el = GetElem(st, st->selPage, st->selIdx);
 +    if (!el || el->kind != PdfElemKind::Text || !(el->fontSize > 0)) return false;
-+    float target = el->fontSize + (float)step;
-+    if (!(target >= 1 && target <= 512)) return false;
++    if (!(target >= 1 && target <= 512) || fabsf(target - el->fontSize) < .0001f) return false;
 +    float ratio = target / el->fontSize;
 +    PdfEditMatrix m;
 +    m.a = m.d = ratio;
@@ -4409,3 +4537,170 @@ diff --git a/src/shared/ContentEditCommon.cpp b/src/shared/ContentEditCommon.cpp
 +    ScheduleRepaint(win, 0);
 +    return changed;
 +}
++
++bool PdfkaStyleSelection(MainWindow* win, int color, float width) {
++    auto* st = GetState(win);
++    if (!st || !st->on || st->editing || st->pressed || st->selIdx < 0 || !CanEditContent(win)) return false;
++    int pageNo = st->selPage;
++    auto* pc = GetPage(st, pageNo);
++    auto* el = pc ? PdfContentElem(pc, st->selIdx) : nullptr;
++    if (!el || el->kind != PdfElemKind::Path) return false;
++    RectF want = el->bbox;
++    BeforeChange(st);
++    if (!PdfContentStylePath(st->engine, pc, st->selIdx, color, width)) {
++        FailedChange(st, pageNo, nullptr);
++        return false;
++    }
++    AfterChange(st, pageNo);
++    ReselectBest(st, pageNo, PdfElemKind::Path, want);
++    ScheduleRepaint(win, 0);
++    return true;
++}
+diff --git a/src/shared/PdfContentEdit.cpp b/src/shared/PdfContentEdit.cpp
+index 73bacab..1ca8a18 100644
+--- a/src/shared/PdfContentEdit.cpp
++++ b/src/shared/PdfContentEdit.cpp
+@@ -64,6 +64,9 @@ struct Part {
+     float size = 0; // font size in page units
+     u32 color = 0;  // 0x00BBGGRR
+     bool hasColor = false;
++    float lineWidth = 0;
++    bool pathStroke = false;
++    bool pathFill = false;
+     bool hasPrevGlyph = false;
+     fz_point prevOrigin{};
+     fz_point prevDir{};
+@@ -180,6 +183,9 @@ bool PdfContentTokenize(fz_context* ctx, Str data, Vec<PdfOp>& ops) {
+             }
+             PdfOp op;
+             op.kind = PdfContentOpKind(lb.scratch);
++            if (op.kind == PdfOpKind::PathCons || op.kind == PdfOpKind::PathPaint) {
++                op.pathOp = lb.scratch[0];
++            }
+             if (op.kind == PdfOpKind::BI) {
+                 // the image dictionary, then ID, then raw data up to EI
+                 for (;;) {
+@@ -391,6 +397,21 @@ static void FindParts(fz_context* ctx, PdfPageContent* pc, pdf_obj* res) {
+                 // a path that also clips stays put: moving it would undo the clip
+                 if (!pathClip) {
+                     addPart(PdfElemKind::Path, start, i + 1);
++                    // A q/Q wrapper is safe only around an isolated path. Reject
++                    // compound paths and any changes of graphics state inside.
++                    bool simple = !inText && start < i && (ops[start].pathOp == 'm' || ops[start].pathOp == 'r');
++                    for (int j = start + 1; simple && j < i; ++j) {
++                        char k = ops[j].pathOp;
++                        simple = ops[start].pathOp != 'r' && ops[j].kind == PdfOpKind::PathCons &&
++                                 k != 'm' && k != 'r' && (k != 'h' || j + 1 == i);
++                    }
++                    if (simple) {
++                        Part& path = VecLast(pc->parts);
++                        char k = op.pathOp;
++                        bool both = k == 'b' || k == 'B';
++                        path.pathStroke = both || k == 's' || k == 'S';
++                        path.pathFill = both || k == 'f' || k == 'F';
++                    }
+                 }
+                 pathStart = -1;
+                 pathClip = false;
+@@ -738,6 +759,10 @@ static void ElemStrokePath(fz_context* ctx, fz_device* dev, const fz_path* path,
+                            fz_matrix ctm, fz_colorspace* cs, const float* color, float, fz_color_params cp) {
+     ElemRunState* st = DevState(dev);
+     AddInk(st, fz_bound_path(ctx, path, stroke, ctm));
++    Part* part = CurPart(st);
++    if (part && part->pathStroke && stroke) {
++        part->lineWidth = stroke->linewidth;
++    }
+     NoteColor(ctx, CurPart(st), cs, color, cp);
+ }
+
+@@ -1030,6 +1055,9 @@ static void BuildElements(PdfPageContent* pc) {
+         el.nParts = 1;
+         el.fontSize = p.size;
+         el.color = p.color;
++        el.pathStroke = p.pathStroke;
++        el.pathFill = p.pathFill;
++        el.lineWidth = p.lineWidth;
+         if (isText && p.text) {
+             text.Append(Str(p.text->els, p.text->len));
+         }
+@@ -1339,6 +1367,47 @@ bool PdfContentDeleteElem(EngineBase* engine, PdfPageContent* pc, int idx) {
+     return ok;
+ }
+
++struct PathStyleArgs {
++    int color;
++    float width;
++    bool stroke;
++    bool fill;
++};
++
++static void BuildPathStyle(fz_context* ctx, pdf_page*, PdfPageContent* pc, Rewrite& rw, PdfElem* el, void* arg) {
++    auto* a = (PathStyleArgs*)arg;
++    const Part& p = pc->parts[el->firstPart];
++    fz_buffer* pre = PreBuf(rw, p.opStart);
++    fz_append_string(ctx, pre, "q ");
++    if (a->color >= 0) {
++        for (int stroke = 0; stroke <= 1; stroke++) {
++            if (stroke ? !a->stroke : !a->fill) {
++                continue;
++            }
++            for (int shift = 0; shift < 24; shift += 8) {
++                AppendNum(ctx, pre, ((a->color >> shift) & 255) / 255.0f);
++            }
++            fz_append_string(ctx, pre, stroke ? "RG " : "rg ");
++        }
++    }
++    if (a->width > 0) {
++        AppendNum(ctx, pre, a->width);
++        fz_append_string(ctx, pre, "w ");
++    }
++    fz_append_string(ctx, PreBuf(rw, p.opEnd), "Q");
++}
++
++bool PdfContentStylePath(EngineBase* engine, PdfPageContent* pc, int idx, int color, float width) {
++    PdfElem* el = PdfContentElem(pc, idx);
++    if (!el || el->kind != PdfElemKind::Path || el->nParts != 1 || (!el->pathStroke && !el->pathFill) ||
++        color < -1 || color > 0xffffff || !(width >= 0 && width <= 1000) ||
++        (width > 0 && (!el->pathStroke || width < 0.01f)) || (color == -1 && width == 0)) {
++        return false;
++    }
++    PathStyleArgs args{color, width, el->pathStroke, el->pathFill};
++    return ApplyEdit(engine, pc, idx, "Style path", BuildPathStyle, &args);
++}
++
+ // ----- new text
+
+ // the Unicode character a font shows for a character id, -1 if not known
+diff --git a/src/shared/PdfContentEdit.h b/src/shared/PdfContentEdit.h
+index 162d8f2..8ef84d6 100644
+--- a/src/shared/PdfContentEdit.h
++++ b/src/shared/PdfContentEdit.h
+@@ -32,6 +32,10 @@ struct PdfElem {
+     // a shape or picture covering most of the page (a background); not
+     // picked by clicking, so a click on an empty spot still scrolls
+     bool background = false;
++    // Editable paint on a single isolated path. Width is in local PDF user units.
++    bool pathStroke = false;
++    bool pathFill = false;
++    float lineWidth = 0;
+     // which parts (see PdfContentEdit.cpp) make this element
+     int firstPart = 0;
+     int nParts = 0;
+@@ -59,6 +63,9 @@ int PdfContentHitTest(PdfPageContent*, PointF pt, float slack);
+ // matches the page after a successful edit: load it again.
+ bool PdfContentTransformElem(EngineBase*, PdfPageContent*, int idx, PdfEditMatrix m);
+ bool PdfContentDeleteElem(EngineBase*, PdfPageContent*, int idx);
++// Style a single simple path. color is a COLORREF or -1 to keep it.
++// width is in current user-space units, or 0 to keep it. Unsupported paths fail.
++bool PdfContentStylePath(EngineBase*, PdfPageContent*, int idx, int color, float width);
+ // errOut (optional, static string) says why the text couldn't be set
+ bool PdfContentSetText(EngineBase*, PdfPageContent*, int idx, Str utf8, const char** errOut);
+
+@@ -98,6 +105,7 @@ struct PdfOp {
+     // included) to here
+     int end = 0;
+     PdfOpKind kind = PdfOpKind::Other;
++    char pathOp = 0; // first letter distinguishes m/re and stroke/fill, including starred variants
+     int nNums = 0;
+     float nums[kMaxOpNums]{}; // the last numeric operands
+     char name[kOpNameLen]{};  // the last name operand: font for Tf, XObject for Do

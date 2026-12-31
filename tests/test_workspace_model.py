@@ -38,6 +38,12 @@ test = r'''
 #include "WorkspaceToolbarModel.h"
 
 int main() {
+    assert(WorkspaceMeasurement(" 12,25 ", 7, 1, 512) == 12.25f);
+    assert(WorkspaceMeasurement("512", 3, 1, 512) == 512);
+    assert(WorkspaceMeasurement(".01", 3, .01f, 1000) == .01f);
+    for (auto s : {"", ".", "0", "513", "1e2", "1,2.3", "NaN", "-4", "15pt", "12 3", "99999999999999"}) {
+        assert(WorkspaceMeasurement(s, (int)strlen(s), 1, 512) < 0);
+    }
     static_assert(kWorkspaceActionCount == 50);
     static_assert(kWorkspaceActionId > CmdLast + 17);
     static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
