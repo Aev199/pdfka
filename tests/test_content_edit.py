@@ -37,7 +37,46 @@ def fixture(path):
     pdf.extend(b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(offsets), xref))
     path.write_bytes(pdf)
 
-def run(u, pdf, profile, reopened=None):
+def check_plan(ce, items, invoke, idle, h, original):
+    # Site-plan.pdf has a rotated local coordinate system and clipped paths.
+    assert len(original) > 200, len(original)
+    label, = [e for e in original if e[4] == "B-106"]
+    def is_marker(e):
+        x,y,w,height = e[2]
+        return (e[1] == "path" and 18 < w < 35 and 18 < height < 35
+                and abs(x+w/2-548.81)<1 and abs(y+height/2-538.68)<1)
+    marker, = [e for e in original if is_marker(e)]
+    def select(e, name):
+        assert ce("select",1,e[0]).startswith("OK")
+        idle()
+        capture(h, name)
+
+    invoke("CmdToggleEditContent")
+    select(label, "plan-label-before")
+    assert ce("settext",1,label[0],"B-109").startswith("OK")
+    edited = items()
+    updated, = [e for e in edited if e[0] == label[0]]
+    assert updated[4] == "B-109" and updated[3] == label[3], updated
+    assert all(abs(a-b)<0.2 for a,b in zip(updated[2],label[2])), (label,updated)
+    assert edited == [updated if e == label else e for e in original]
+    select(marker, "plan-marker-before")
+    assert ce("move",1,marker[0],0,12).startswith("OK")
+    moved = items()
+    shifted, = [e for e in moved if e[0] == marker[0]]
+    x,y,w,height = marker[2]
+    assert all(abs(a-b)<0.1 for a,b in zip(shifted[2],(x,y+12,w,height))), (marker,shifted)
+    assert moved == [shifted if e == marker else e for e in edited]
+    invoke("CmdUndo")
+    assert items() == edited
+    invoke("CmdRedo")
+    assert items() == moved
+    select(shifted, "plan-marker-after")
+    invoke("CmdToggleEditContent")
+    invoke("CmdSaveAnnotations")
+    return moved
+
+
+def run(u, pdf, profile, reopened=None, *, plan=False):
     profile.mkdir()
     name = "pdfka-content-" + uuid.uuid4().hex
     proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
@@ -75,12 +114,14 @@ def run(u, pdf, profile, reopened=None):
             canvas = u.FindWindowExW(h, None, "SUMATRA_PDF_CANVAS", None)
             assert canvas
             original = items()
-            assert len(original) == 3, original
             if reopened is not None:
                 assert original == reopened, (original, reopened)
-                capture(h, "content-reopened")
+                capture(h, "plan-reopened" if plan else "content-reopened")
                 return
 
+            if plan:
+                return check_plan(ce, items, invoke, idle, h, original)
+            assert len(original) == 3, original
             text = next(e for e in original if e[4] == "Original text")
             neighbor = next(e for e in original if e[4] == "Keep this line")
             shape = next(e for e in original if e[1] == "path")
@@ -196,4 +237,10 @@ if __name__ == "__main__":
         u = api()
         result = run(u,pdf,root/"first")
         run(u,pdf,root/"second",result)
+        subprocess.run(["node", str(Path(__file__).with_name("plan.cjs").resolve())],
+                       cwd=root, check=True)
+        drawing = root/"Site-plan.pdf"
+        expected = run(u,drawing,root/"plan-first",plan=True)
+        run(u,drawing,root/"plan-second",expected,plan=True)
+    print("PASS: rotated site plan label, marker, neighbors and reopen")
     print("PASS: native text retype, Cyrillic, vector move/scale/nudge/delete, undo/redo and saved PDF round-trip")
