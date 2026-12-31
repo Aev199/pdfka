@@ -94,7 +94,14 @@ def run(u, pdf, profile):
                     assert x >= 0 and y >= 0 and x+w <= rc.right-rc.left and y+height <= rc.bottom-rc.top, (x,y,w,height)
                 return tabs, actions
 
+            def modes(content, markup, measure):
+                dump = request(pipe, 74, ["ribbon", 0, 0])
+                assert f"modes content={content} markup={markup} measure={measure}" in dump, dump
+
+            # Preserve a real native screenshot even if a later assertion fails.
+            capture(h, "ribbon-home")
             tabs, actions = verify(0)
+            modes(0, 0, -1)
             quick_edit = next(a for a in actions if a[0] == 655)
             click(quick_edit[4:])
             assert "on=1" in request(pipe, 203, ["state"])
@@ -103,8 +110,8 @@ def run(u, pdf, profile):
             for i, label in enumerate(NAMES):
                 if i:
                     click(tabs[i])
-                tabs, actions = verify(i)
                 capture(h, "ribbon-" + label)
+                tabs, actions = verify(i)
             click(tabs[4])
             tabs, actions = verify(4)
             edit = next(a for a in actions if a[0] == 655)
@@ -112,8 +119,33 @@ def run(u, pdf, profile):
             click(edit[4:])
             assert "on=1" in request(pipe, 203, ["state"])
             capture(h, "ribbon-edit-active")
+            # Changing the tab does not exit a tool. Activating a different
+            # tool does, and must repaint its selected button.
+            click(tabs[3])
+            tabs, actions = verify(3)
+            modes(1, 0, -1)
+            markup = next(a for a in actions if a[0] == 489)
+            click(markup[4:])
+            modes(0, 1, -1)
+            capture(h, "ribbon-markup-active")
+            click(tabs[4])
+            tabs, actions = verify(4)
+            edit = next(a for a in actions if a[0] == 655)
             click(edit[4:])
-            assert "on=0" in request(pipe, 203, ["state"])
+            modes(1, 0, -1)
+            click(tabs[2])
+            tabs, actions = verify(2)
+            length = next(a for a in actions if a[:2] == (560, 0))
+            click(length[4:])
+            modes(0, 0, 0)
+            capture(h, "ribbon-measure-active")
+            click(tabs[4])
+            tabs, actions = verify(4)
+            edit = next(a for a in actions if a[0] == 655)
+            click(edit[4:])
+            modes(1, 0, -1)
+            click(edit[4:])
+            modes(0, 0, -1)
 
             u.SendMessageW(h, 0x112, 0xF120, 0)
             assert u.SetWindowPos(h, None, 0, 0, 720, 700, 4)
@@ -124,6 +156,15 @@ def run(u, pdf, profile):
                 tabs, _ = verify(i)
                 if i in (0, 3):
                     capture(h, "ribbon-narrow-" + NAMES[i])
+    except Exception:
+        # The screenshot after a layout failure is more valuable than an
+        # empty artifact. Do not hide the original assertion if capture fails.
+        try:
+            if proc.poll() is None:
+                capture(frame(u, proc), "ribbon-failure")
+        except Exception:
+            pass
+        raise
     finally:
         timer.cancel()
         if proc.poll() is None:
@@ -138,4 +179,4 @@ if __name__ == "__main__":
         fixture(pdf)
         plan = Path("Site-plan.pdf").resolve()
         run(api(), plan if plan.exists() else pdf, root / "profile")
-    print("PASS: native grouped ribbon, two button sizes, command isolation, home shortcuts and narrow-window accessibility")
+    print("PASS: native grouped ribbon, mode transitions, home shortcuts and narrow-window accessibility")

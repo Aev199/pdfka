@@ -412,7 +412,7 @@ index 7dbfd82..a48e7e4 100644
      HWND hwndMenuToolbar = nullptr;
      // the search input of the active find UI (compact bar or floating window)
 diff --git a/src/MeasurementToolbar.cpp b/src/MeasurementToolbar.cpp
-index a2a7c81..ae01555 100644
+index a2a7c81..3695e59 100644
 --- a/src/MeasurementToolbar.cpp
 +++ b/src/MeasurementToolbar.cpp
 @@ -10,6 +10,7 @@
@@ -423,20 +423,20 @@ index a2a7c81..ae01555 100644
  #include "gui/VirtCtrl.h"
  #include "Settings.h"
  #include "AppSettings.h"
-@@ -30,8 +31,12 @@
+@@ -30,7 +31,12 @@
  #include "Theme.h"
  #include "AnnotPlacement.h"
  #include "MeasurementToolbarCommon.h"
 +#include "MeasurementSnap.h"
  #include "MeasurementToolbar.h"
- 
++#include "Toolbar.h"
++
 +bool PdfkaMeasurementFits(int width, int height);
 +PlatformFont* PdfkaReadoutFont();
-+
+ 
  // The Measure window: pick a tool, then click points on the page. Points are
  // kept in page coordinates, so zooming, scrolling or rotating between clicks
- // doesn't move them, and finished measurements stay on the page, labeled,
-@@ -46,12 +51,60 @@
+@@ -46,12 +52,60 @@
  // Clicks snap to the ends and corners of the page's vector lines.
  // Ctrl + click deletes a measurement.
  
@@ -497,7 +497,7 @@ index a2a7c81..ae01555 100644
      void Export(VirtMouseEvent*) { SaveDataToFile(hwnd, StrL("measurements.csv"), MeasurementsCsvTemp(this)); }
      Edit* knownLength = nullptr;
      Edit* unitEdit = nullptr;
-@@ -65,8 +118,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
+@@ -65,8 +119,10 @@ struct MeasurementToolbar : WindowBase, MeasurementState {
  
      ~MeasurementToolbar() override { str::Free(unit); }
      bool Create(MainWindow*);
@@ -508,7 +508,7 @@ index a2a7c81..ae01555 100644
      void Update();
      void Calibrate(VirtMouseEvent* = nullptr);
      void Clear(VirtMouseEvent* = nullptr);
-@@ -90,10 +145,90 @@ void MeasurementToolbar::SaveScale() {
+@@ -90,10 +146,90 @@ void MeasurementToolbar::SaveScale() {
      if (!fs) {
          return;
      }
@@ -603,7 +603,7 @@ index a2a7c81..ae01555 100644
  }
  
  void MeasurementToolbar::Update() {
-@@ -107,12 +242,16 @@ void MeasurementToolbar::Update() {
+@@ -107,12 +243,16 @@ void MeasurementToolbar::Update() {
          text = MeasurementTextTemp(this, cur, n, pts);
      } else if (tool == MeasureTool::Calibrate && haveCalib) {
          text = MeasurementTextTemp(this, calib, 2, calib.pts);
@@ -625,7 +625,7 @@ index a2a7c81..ae01555 100644
  
      Str st;
      if (IsPolygonTool(tool)) {
-@@ -132,30 +271,99 @@ void MeasurementToolbar::Update() {
+@@ -132,30 +272,99 @@ void MeasurementToolbar::Update() {
          st = Tr("Click the end point on the same page.");
      }
      status->SetText(st);
@@ -730,7 +730,7 @@ index a2a7c81..ae01555 100644
      Update();
      if (win) {
          HwndSetFocus(win->hwndFrame);
-@@ -180,10 +388,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
+@@ -180,10 +389,7 @@ void MeasurementToolbar::Calibrate(VirtMouseEvent*) {
          HwndInvalidate(hwnd);
          return;
      }
@@ -742,7 +742,7 @@ index a2a7c81..ae01555 100644
      HwndSetFocus(win->hwndFrame);
  }
  
-@@ -197,11 +402,7 @@ void MeasurementToolbar::Clear(VirtMouseEvent*) {
+@@ -197,11 +403,7 @@ void MeasurementToolbar::Clear(VirtMouseEvent*) {
  }
  
  void MeasurementToolbar::ResetScale(VirtMouseEvent*) {
@@ -755,7 +755,7 @@ index a2a7c81..ae01555 100644
  }
  
  void MeasurementToolbar::OnClose(WindowBase::CloseEvent*) {
-@@ -216,10 +417,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -216,10 +418,19 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      win = mainWin;
      SetFont(GetAppFont());
      CreateCustomArgs args;
@@ -777,7 +777,7 @@ index a2a7c81..ae01555 100644
      args.font = GetFont();
      args.isRtl = IsUIRtl();
      CreateCustom(args);
-@@ -234,14 +444,73 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -234,14 +445,73 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      auto* box = new VBox();
      box->alignCross = CrossAxisAlign::Stretch;
      box->gap = DpiScale(8);
@@ -854,7 +854,7 @@ index a2a7c81..ae01555 100644
          table->SetCell(i, 0, label);
      }
      DropDown::CreateArgs ddArgs;
-@@ -256,6 +525,20 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -256,6 +526,20 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      CbSetCurrentSelection(preset, 0);
      preset->onSelectionChanged = MkMethod0<MeasurementToolbar, &MeasurementToolbar::ChoosePreset>(this);
      table->SetCell(3, 1, preset).alignH = CrossAxisAlign::Stretch;
@@ -875,7 +875,7 @@ index a2a7c81..ae01555 100644
      mode = new DropDown();
      mode->Create(ddArgs);
      // in MeasureTool order
-@@ -287,10 +570,11 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -287,10 +571,11 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      unitEdit->Create(editArgs);
      table->SetCell(1, 1, knownLength).alignH = CrossAxisAlign::Stretch;
      table->SetCell(2, 1, unitEdit).alignH = CrossAxisAlign::Stretch;
@@ -889,7 +889,7 @@ index a2a7c81..ae01555 100644
  
      auto* buttons = new HBox();
      buttons->gap = DpiScale(8);
-@@ -300,34 +584,70 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
+@@ -300,34 +585,70 @@ bool MeasurementToolbar::Create(MainWindow* mainWin) {
      clear->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::Clear>(this);
      resetScale = NewThemedButton(hwnd, Tr("Reset scale"), font, false);
      resetScale->onClick = MkMethod1<MeasurementToolbar, VirtMouseEvent*, &MeasurementToolbar::ResetScale>(this);
@@ -973,7 +973,15 @@ index a2a7c81..ae01555 100644
      return true;
  }
  
-@@ -351,18 +671,78 @@ void ToggleMeasurement(MainWindow* win) {
+@@ -341,6 +662,7 @@ void ToggleMeasurement(MainWindow* win) {
+     }
+     CancelAnnotationPlacement(win);
+     ExitContentEdit(win);
++    SetPdfAnnotationsToolbarEnabled(win, false);
+     CloseSignDocumentDialog(win);
+     win->DeleteToolTip();
+     auto* bar = new MeasurementToolbar();
+@@ -351,18 +673,78 @@ void ToggleMeasurement(MainWindow* win) {
      }
  }
  
@@ -1052,7 +1060,7 @@ index a2a7c81..ae01555 100644
  // Drops the measurement being clicked; false if there was none.
  bool MeasurementCancel(MainWindow* win) {
      auto* bar = win ? win->measurementToolbar : nullptr;
-@@ -371,35 +751,33 @@ bool MeasurementCancel(MainWindow* win) {
+@@ -371,35 +753,33 @@ bool MeasurementCancel(MainWindow* win) {
      }
      bar->nPts = 0;
      bar->haveHover = false;
@@ -1106,7 +1114,7 @@ index a2a7c81..ae01555 100644
  }
  
  bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
-@@ -422,7 +800,9 @@ bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
+@@ -422,7 +802,9 @@ bool MeasurementOnClick(MainWindow* win, Point pt, bool ctrl) {
          // a measurement stays on the page it started on
          return true;
      }
@@ -1117,7 +1125,7 @@ index a2a7c81..ae01555 100644
      bar->lastPt = p;
      Str depth = bar->knownLength->GetTextTemp();
      if (!AddMeasurementPoint(bar, pageNo, p, ScreenToPageDist(dm, pageNo, pt, DpiScale(kSnapPx)), depth)) {
-@@ -443,23 +823,75 @@ bool MeasurementOnMove(MainWindow* win, Point pt) {
+@@ -443,23 +825,75 @@ bool MeasurementOnMove(MainWindow* win, Point pt) {
          return false;
      }
      SetCursor(LoadCursorW(nullptr, IDC_CROSS));
@@ -1196,7 +1204,7 @@ index a2a7c81..ae01555 100644
      gfx->FillRoundedRect(r, DpiScale(3), MkRgb(255, 255, 255), kColMeasure);
      gfx->DrawText(text, r, gfxTextCenter | gfxTextVCenter, bar->labelFont, kColMeasure);
  }
-@@ -471,7 +903,8 @@ static void DrawCross(DisplayModel* dm, Gfx* gfx, int pageNo, PointF p) {
+@@ -471,7 +905,8 @@ static void DrawCross(DisplayModel* dm, Gfx* gfx, int pageNo, PointF p) {
      gfx->DrawLineAA({s.x, s.y - c}, {s.x, s.y + c}, kColMeasure, 1.5f);
  }
  
@@ -1206,7 +1214,7 @@ index a2a7c81..ae01555 100644
      PointF pts[kMaxMeasurePoints];
      int n = MeasurementPoints(bar, m, inProgress, pts);
      int pageNo = m.pageNo;
-@@ -483,7 +916,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+@@ -483,7 +918,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
      if (m.tool == MeasureTool::Count && n) {
          Point at = toScreen(pts[0]);
          at.y -= DpiScale(14);
@@ -1215,7 +1223,7 @@ index a2a7c81..ae01555 100644
          return;
      }
      if (n < 2) {
-@@ -501,12 +934,25 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+@@ -501,12 +936,25 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
              for (int i = 0; i < n; i++) {
                  gfx->DrawLineAA(toScreen(pts[i]), toScreen(pts[(i + 1) % n]), kColMeasure, w);
              }
@@ -1243,7 +1251,7 @@ index a2a7c81..ae01555 100644
              break;
          case MeasureTool::Area: {
              Point c1 = toScreen(PointF(pts[1].x, pts[0].y));
-@@ -515,7 +961,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+@@ -515,7 +963,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
              gfx->DrawLineAA(c1, b, kColMeasure, w);
              gfx->DrawLineAA(b, c2, kColMeasure, w);
              gfx->DrawLineAA(c2, a, kColMeasure, w);
@@ -1252,7 +1260,7 @@ index a2a7c81..ae01555 100644
              break;
          }
          case MeasureTool::Radius: {
-@@ -544,7 +990,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+@@ -544,7 +992,7 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
              Point mid = toScreen(pts[2]);
              gfx->DrawLineAA(cs, mid, kColMeasure, 1.0f, 128);
              DrawCross(dm, gfx, pageNo, c);
@@ -1261,7 +1269,7 @@ index a2a7c81..ae01555 100644
              break;
          }
          case MeasureTool::Guide: {
-@@ -565,19 +1011,48 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
+@@ -565,19 +1013,48 @@ static void PaintOne(MeasurementToolbar* bar, DisplayModel* dm, Gfx* gfx, const
      }
  }
  
@@ -1311,7 +1319,7 @@ index a2a7c81..ae01555 100644
          gfx->PopClip();
      };
      for (const Measurement& m : bar->done) {
-@@ -589,6 +1064,7 @@ void PaintMeasurement(MainWindow* win, Gfx* gfx) {
+@@ -589,6 +1066,7 @@ void PaintMeasurement(MainWindow* win, Gfx* gfx) {
      if (bar->nPts > 0) {
          paint(bar->cur, true);
      }
@@ -1319,7 +1327,7 @@ index a2a7c81..ae01555 100644
  }
  
  //--- for tests
-@@ -612,6 +1088,10 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+@@ -612,6 +1090,10 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
              SendMessageW(win->hwndCanvas, WM_LBUTTONDOWN, MK_LBUTTON, lp);
              SendMessageW(win->hwndCanvas, WM_LBUTTONUP, 0, lp);
          }
@@ -1330,7 +1338,7 @@ index a2a7c81..ae01555 100644
      } else if (str::Eq(action, StrL("csv"))) {
          return MeasurementsCsvTemp(bar);
      } else if (str::Eq(action, StrL("depth"))) {
-@@ -629,6 +1109,7 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+@@ -629,6 +1111,7 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
          bar->ResetScale();
      } else if (str::Eq(action, StrL("snap"))) {
          bar->snap->SetIsChecked(pageNo != 0);
@@ -1338,7 +1346,7 @@ index a2a7c81..ae01555 100644
      } else if (!str::Eq(action, StrL("state"))) {
          MeasureTool tool = MeasureTool::Length;
          const char* names[] = {"length",  "area",      "radius", "guide", "calibrate",
-@@ -642,5 +1123,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
+@@ -642,5 +1125,5 @@ TempStr TestMeasurement(MainWindow* win, Str action, int pageNo, PointF pt, Str
          bar->SetMode();
      }
  
@@ -1790,7 +1798,7 @@ index 5a7b9a4..22a6a37 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..f276f7e 100644
+index 567a088..f0fde4c 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -38,6 +38,7 @@
@@ -1862,15 +1870,18 @@ index 567a088..f276f7e 100644
          FindBarReposition(win);
      }
  
-@@ -508,6 +531,7 @@ void SetPdfAnnotationsToolbarEnabled(MainWindow* win, bool enabled) {
+@@ -508,6 +531,10 @@ void SetPdfAnnotationsToolbarEnabled(MainWindow* win, bool enabled) {
      if (!ctx.isPdf || !ctx.supportsAnnots) {
          return;
      }
-+    if (enabled) ExitContentEdit(win);
++    if (enabled) {
++        ExitContentEdit(win);
++        CloseMeasurement(win);
++    }
      if (win->pdfAnnotationsToolbarEnabled == enabled) {
          return;
      }
-@@ -866,12 +890,42 @@ struct ToolbarZoomButton : VirtButton {
+@@ -866,12 +893,42 @@ struct ToolbarZoomButton : VirtButton {
  
  // shows the current zoom; on zoom, page and window size changes, since a fit
  // mode's zoom follows the page and the window
@@ -1913,7 +1924,7 @@ index 567a088..f276f7e 100644
      TempStr s = ToolbarZoomTextTemp(win);
      if (str::Eq(tb->zoomText->s, s)) {
          return;
-@@ -909,6 +963,22 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
+@@ -909,6 +966,22 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
      }
  }
  
@@ -1936,7 +1947,7 @@ index 567a088..f276f7e 100644
  static void RefreshToolbarIcons(MainWindow* win) {
      ToolbarVirt* tb = win->toolbarVirt;
      if (!tb) {
-@@ -928,7 +998,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+@@ -928,7 +1001,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
          if (!HasToolbarButtonContent(bi)) {
              continue;
          }
@@ -1945,7 +1956,7 @@ index 567a088..f276f7e 100644
          ib->pixmap = GetCachedPixmapForSvg(svg, sz, sz, fg, TbBgColor());
          ib->pixmapDisabled = GetCachedPixmapForSvg(svg, sz, sz, dis, TbBgColor());
      }
-@@ -946,6 +1016,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+@@ -946,6 +1019,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
          ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, fg, TbBgColor());
          ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, dis, TbBgColor());
      }
@@ -1953,7 +1964,7 @@ index 567a088..f276f7e 100644
      if (tb->pageLabel) {
          tb->pageLabel->SetColor(kColText, TbTextColor());
      }
-@@ -1707,7 +1778,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
+@@ -1707,7 +1781,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
      Rect work = GetWorkAreaRect(anchor, nullptr);
      int above = anchor.y - work.y;
      int below = work.Bottom() - anchor.Bottom();
@@ -1962,7 +1973,7 @@ index 567a088..f276f7e 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2800,499 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2803,510 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -2218,9 +2229,18 @@ index 567a088..f276f7e 100644
 +        if (w->IsEnabled() != enabled) w->SetIsEnabled(enabled);
 +    }
 +    int placing = IsPlacingAnnotation(win) ? win->annotPlacement.cmdId : 0;
-+    if (tb->pdfkaPlacement != placing && tb->workspaceHost) {
++    int measurement = PdfkaActiveMeasure(win);
++    bool content = IsContentEditOn(win);
++    bool markup = win->pdfAnnotationsToolbarEnabled;
++    bool compact = win->workspaceCompact;
++    if (tb->pdfkaPlacement != placing || tb->pdfkaMeasurement != measurement ||
++        tb->pdfkaContentEdit != content || tb->pdfkaMarkup != markup || tb->pdfkaCompact != compact) {
 +        tb->pdfkaPlacement = placing;
-+        tb->workspaceHost->Invalidate(true);
++        tb->pdfkaMeasurement = measurement;
++        tb->pdfkaContentEdit = content;
++        tb->pdfkaMarkup = markup;
++        tb->pdfkaCompact = compact;
++        if (tb->workspaceHost) tb->workspaceHost->Invalidate(true);
 +    }
 +    return layoutChanged;
 +}
@@ -2231,6 +2251,8 @@ index 567a088..f276f7e 100644
 +    if (!tb || !tb->workspaceContainer) return StrL("ribbon unavailable");
 +    str::Builder out;
 +    out.Append(fmt("active=%d\n", tb->workspaceTab));
++    out.Append(fmt("modes content=%d markup=%d measure=%d\n", IsContentEditOn(win) ? 1 : 0,
++                   win->pdfAnnotationsToolbarEnabled ? 1 : 0, PdfkaActiveMeasure(win)));
 +    for (auto* w : tb->workspaceTabs) {
 +        Rect r = w->BoundsInWindow();
 +        out.Append(fmt("tab=%d rect=%d,%d,%d,%d\n", w->id - kWorkspaceTabId, r.x, r.y, r.dx, r.dy));
@@ -2462,7 +2484,7 @@ index 567a088..f276f7e 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3305,13 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3319,13 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2476,7 +2498,7 @@ index 567a088..f276f7e 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3321,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3335,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2485,7 +2507,7 @@ index 567a088..f276f7e 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3409,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3423,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2494,7 +2516,7 @@ index 567a088..f276f7e 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3425,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3439,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2517,7 +2539,7 @@ index 567a088..f276f7e 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3488,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3502,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2527,7 +2549,7 @@ index 567a088..f276f7e 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3504,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3518,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2541,7 +2563,7 @@ index 567a088..f276f7e 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3532,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3546,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2550,7 +2572,7 @@ index 567a088..f276f7e 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3568,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3582,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2574,7 +2596,7 @@ index 567a088..f276f7e 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3620,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3634,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2586,7 +2608,7 @@ index 567a088..f276f7e 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3650,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3664,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2600,7 +2622,7 @@ index 567a088..f276f7e 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3695,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3709,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2623,7 +2645,7 @@ index 567a088..f276f7e 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3720,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3734,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2651,7 +2673,7 @@ index 567a088..f276f7e 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +3878,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3892,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2663,7 +2685,7 @@ index 567a088..f276f7e 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +3918,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3932,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2696,7 +2718,7 @@ index 567a088..f276f7e 100644
 +    return DpiScale(compact ? 40 : 72);
 +}
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..5e8a4e4 100644
+index 1d87d0b..180953d 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
 @@ -19,11 +19,17 @@ struct VirtText;
@@ -2717,7 +2739,15 @@ index 1d87d0b..5e8a4e4 100644
  void ReCreateToolbar(MainWindow* win);
  void DestroyToolbar(MainWindow* win);
  void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
-@@ -148,6 +154,18 @@ struct ToolbarVirt {
+@@ -46,6 +52,7 @@ void UpdateToolbarState(MainWindow*);
+ void UpdateToolbarAfterThemeChange(MainWindow*);
+ Rect GetToolbarButtonScreenRect(MainWindow*, int cmdId);
+ void ToolbarNoteDropdownClosed();
++void SetPdfAnnotationsToolbarEnabled(MainWindow*, bool enabled);
+ void TogglePdfAnnotationsToolbar(MainWindow*);
+ void EnablePdfAnnotationsToolbar(MainWindow*);
+ int ToolbarIconSize();
+@@ -148,6 +155,22 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
@@ -2727,6 +2757,10 @@ index 1d87d0b..5e8a4e4 100644
 +    Vec<VirtCtrl*> railItems;
 +    VirtSlider* pdfZoom = nullptr;
 +    int pdfkaPlacement = 0;
++    int pdfkaMeasurement = -1;
++    bool pdfkaContentEdit = false;
++    bool pdfkaMarkup = false;
++    bool pdfkaCompact = false;
 +    ILayout* workspaceContainer = nullptr;
 +    Vec<VirtCtrl*> workspaceItems;
 +    Vec<VirtCtrl*> workspaceTabs;
