@@ -108,7 +108,10 @@ def run(u, pdf, profile, reopened=None):
             idle()
             assert "editing=0" in ce("state"), ce("state")
             changed = items()
-            assert any(e[4] == NEW for e in changed) and not any(e[4] == text[4] for e in changed), changed
+            # MuPDF may extract a visible inter-word space in a fallback font
+            # as U+00A0. Check exact wording, preserve the raw extracted text
+            # for undo/redo and reopen comparisons below.
+            assert any(e[4].replace("\u00a0", " ") == NEW for e in changed) and not any(e[4] == text[4] for e in changed), changed
             assert neighbor in changed and shape in changed, changed
 
             ce("select",1,shape[0])

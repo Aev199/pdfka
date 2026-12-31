@@ -73,8 +73,8 @@ def run(u, pdf, profile):
                 assert set(groups) == set(GROUPS[i]), groups
                 def inside(a, b):
                     x,y,w,h = a
-                    X,Y,W,H = b
-                    return X <= x and Y <= y and x+w <= X+W and y+h <= Y+H
+                    bx,by,bw,bh = b
+                    return bx <= x and by <= y and x+w <= bx+bw and y+h <= by+bh
                 for a in actions:
                     assert sum(inside(a[4:], g) for g in groups.values()) == 1, (a, groups)
                 for group in groups.values():
@@ -85,8 +85,8 @@ def run(u, pdf, profile):
                 for j, a in enumerate(actions):
                     x,y,w,h = a[4:]
                     for b in actions[j+1:]:
-                        X,Y,W,H = b[4:]
-                        assert x+w <= X or X+W <= x or y+h <= Y or Y+H <= y, (a,b)
+                        bx,by,bw,bh = b[4:]
+                        assert x+w <= bx or bx+bw <= x or y+h <= by or by+bh <= y, (a,b)
                 rc = W.RECT()
                 assert u.GetWindowRect(ribbon, C.byref(rc))
                 for x,y,w,height in list(tabs.values()) + list(groups.values()) + [a[4:] for a in actions]:

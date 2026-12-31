@@ -201,3 +201,6 @@ ru:Стрелка: укажите начало, затем наконечник.
 ru:Выноска: укажите наконечник, затем текстовый блок. **Esc** — отмена.
 :Callout text
 ru:Примечание
+
+:Editing page content: click to select, drag to move, drag a corner to resize, double-click text to change it. Del deletes, Ctrl+Z undoes, Esc leaves.
+ru:Правка PDF: щелчок — выбор, двойной щелчок — текст, перетаскивание — перемещение. Esc — выход.
