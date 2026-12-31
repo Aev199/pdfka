@@ -202,5 +202,5 @@ ru:Выноска: укажите наконечник, затем тексто�
 :Callout text
 ru:Примечание
 
-:Editing page content: click to select, drag to move, drag a corner to resize, double-click text to change it. Del deletes, Ctrl+Z undoes, Esc leaves.
-ru:Правка PDF: Ctrl+щелчок — выбор нескольких объектов, Ctrl+D — дублирование. Двойной щелчок — текст. Esc — выход.
+:Some characters cannot be displayed with the available fonts.
+ru:Не для всех символов нашёлся подходящий шрифт. Измените текст или нажмите Esc.

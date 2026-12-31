@@ -17,7 +17,7 @@ from test_callout import find_editor
 NEW = "Проверено 2027"
 LINE = re.compile(r"(\d+) (\w+) bbox=([^ ]+) bg=(\d) size=([^ ]+) text='(.*)'")
 
-def fixture(path, stroke=False, group=False, both=False):
+def fixture(path, stroke=False, group=False, both=False, overlap=False):
     stream = b"BT /F1 18 Tf 72 700 Td (Original text) Tj ET\nBT /F1 18 Tf 72 650 Td (Keep this line) Tj ET\n0.2 0.4 0.8 rg 72 400 150 70 re f\n"
     if stroke:
         stream = stream.replace(b"0.2 0.4 0.8 rg", b"0.2 0.4 0.8 RG 1 w").replace(b"re f", b"re S")
@@ -25,6 +25,9 @@ def fixture(path, stroke=False, group=False, both=False):
         stream += b"0.8 0.2 0.1 rg 300 400 80 55 re f\n"
     if both:
         stream = stream.replace(b"re f", b"re 3 w h 0.7 0.1 0.2 RG B")
+    if overlap:
+        stream += (b"0.8 0.2 0.1 rg 72 400 150 70 re f\n"
+                   b"0.1 0.8 0.2 rg 110 420 40 25 re f\n")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -83,7 +86,7 @@ def check_plan(ce, items, invoke, idle, h, original):
     return moved
 
 
-def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False, both=False):
+def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False, both=False, overlap=False, engineering=False):
     profile.mkdir()
     name = "pdfka-content-" + uuid.uuid4().hex
     proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
@@ -143,6 +146,91 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
                 m = re.search(r"paint=(-?\d+) width=(-?[\d.]+)", dump)
                 assert m, dump
                 return int(m[1]), float(m[2])
+
+            if overlap:
+                paths = [e for e in original if e[1] == "path"]
+                assert len(paths) == 3, original
+                assert paths[0][2] == paths[1][2], paths
+                invoke("CmdToggleEditContent")
+                # Obtain the screen position of the smaller path before clicking.
+                assert ce("select", 1, paths[2][0]).startswith("OK")
+                idle()
+                x, y, w, height = map(int, ce("selrect").split()[1:])
+                x += w // 2
+                y += height // 2
+                rc = W.RECT()
+                assert u.GetWindowRect(canvas, C.byref(rc))
+                u.SetCursorPos(rc.left + x, rc.top + y)
+                lp = (y << 16) | x
+
+                def click(shift=False):
+                    flags = 4 if shift else 0  # MK_SHIFT
+                    for msg, wp in [(0x200, flags), (0x201, flags | 1), (0x202, flags)]:
+                        u.SendMessageW(canvas, msg, wp, lp)
+                    idle()
+
+                def selected(index):
+                    state = ce("state")
+                    assert re.search(rf"\bsel=1:{index}\b", state), state
+
+                click()
+                selected(paths[2][0])
+                click(True)
+                selected(paths[0][0])
+                dump = request(pipe, 74, ["ribbon", 0, 0])
+                assert "overlap=2/3" in dump, dump
+                capture(h, "content-overlap")
+                click(True)
+                selected(paths[1][0])
+                click(True)
+                selected(paths[2][0])
+                click(True)
+                selected(paths[0][0])
+                # Queue the key after the clicks and wait for the viewer to settle.
+                u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+                u.PostMessageW.restype = W.BOOL
+                assert u.PostMessageW(canvas, 0x100, 0x27, 0)
+                time.sleep(.4)
+                idle()
+                moved = items()
+                first = paths[0]
+                updated, = [e for e in moved if e[0] == first[0]]
+                expected = (first[2][0] + 1, *first[2][1:])
+                assert all(abs(a-b) < .1 for a, b in zip(updated[2], expected)), (first, updated)
+                assert moved == [updated if e == first else e for e in original], moved
+                invoke("CmdUndo")
+                assert items() == original
+                return
+
+            if engineering:
+                # Mixed scripts and real Unicode math, including U+2205, not the letter Ø.
+                labels = ["∅16 А500С", "σ ≤ 120 кПа"]
+                def check_labels(rows):
+                    actual = [e[4].replace("\u00a0", " ") for e in rows if e[1] == "text"]
+                    assert actual == labels, rows
+                if reopened is not None:
+                    assert original == reopened, (original, reopened)
+                    check_labels(original)
+                    assert "OK match=120" in request(pipe, 18, ["120", "120"])
+                    capture(h, "content-engineering-reopened")
+                    return
+                invoke("CmdToggleEditContent")
+                for i, label in enumerate(labels):
+                    assert ce("settext", 1, i, label).startswith("OK")
+                    idle()
+                changed = items()
+                check_labels(changed)
+                assert original[2] == changed[2]
+                invoke("CmdUndo")
+                assert items()[1] == original[1]
+                invoke("CmdRedo")
+                assert items() == changed
+                assert ce("select", 1, 1).startswith("OK")
+                idle()
+                capture(h, "content-engineering")
+                invoke("CmdToggleEditContent")
+                invoke("CmdSaveAnnotations")
+                return changed
 
             if group:
                 paths = [e for e in original if e[1] == "path"]
@@ -724,6 +812,14 @@ if __name__ == "__main__":
         tab_pdf = root / "tab-edit.pdf"
         fixture(tab_pdf)
         check_edit_tab_switch(u,tab_pdf,other_pdf,root/"tabs")
+        overlapping = root / "overlap.pdf"
+        fixture(overlapping, overlap=True)
+        run(u, overlapping, root / "overlap", overlap=True)
+        engineering = root / "engineering.pdf"
+        fixture(engineering)
+        labels = run(u, engineering, root / "engineering", engineering=True)
+        run(u, engineering, root / "engineering-reopen", labels, engineering=True)
+        print("PASS: overlap cycle, isolated nudge and engineering symbols after reopen")
         upstream_release_tests(root)
     print("PASS: rotated site plan label, marker, neighbors and reopen")
     print("PASS: native text retype, Cyrillic, vector move/scale/nudge/delete, undo/redo and saved PDF round-trip")
