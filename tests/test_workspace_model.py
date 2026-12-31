@@ -38,7 +38,7 @@ test = r'''
 #include "WorkspaceToolbarModel.h"
 
 int main() {
-    static_assert(kWorkspaceActionCount == 43);
+    static_assert(kWorkspaceActionCount == 50);
     static_assert(kWorkspaceActionId > CmdLast + 17);
     static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
     static_assert(!WorkspaceCompact(1100, 1100, false));
@@ -66,29 +66,48 @@ int main() {
     assert(WorkspaceZoomPercent(30) == 100 && WorkspaceZoomPercent(120) == 6400);
     std::set<int> tools;
     std::set<int> commands;
+    std::set<int> byTab[WorkspaceTabCount];
+    std::set<int> toolsByTab[WorkspaceTabCount];
     auto check = [&](const WorkspaceActionInfo& a) {
         assert(a.label[0] && a.labelRu[0]);
         assert((a.command > CmdFirst && a.command <= CmdLast) || a.command == kWorkspaceArrowCommand || a.command == kWorkspaceCalloutCommand || a.command == kWorkspaceCompactCommand);
         if (a.command == CmdMeasure) {
-            assert(tools.insert(a.measureTool).second);
+            assert(toolsByTab[a.tab].insert(a.measureTool).second);
+            tools.insert(a.measureTool);
             commands.insert(a.command);
         } else {
             assert(a.measureTool == -1);
-            assert(commands.insert(a.command).second);
+            assert(byTab[a.tab].insert(a.command).second);
+            commands.insert(a.command);
         }
     };
     int tabs[WorkspaceTabCount] = {};
+    int groups[WorkspaceGroupCount] = {};
+    int large[WorkspaceTabCount] = {};
     for (int i = 0; i < kWorkspaceActionCount; ++i) {
         assert(WorkspaceActionIndex(kWorkspaceActionId + i) == i);
         check(kWorkspaceActions[i]);
         assert(kWorkspaceActions[i].tab >= 0 && kWorkspaceActions[i].tab < WorkspaceTabCount);
-        tabs[kWorkspaceActions[i].tab]++;
+        const auto& a = kWorkspaceActions[i];
+        assert(a.group >= 0 && a.group < WorkspaceGroupCount);
+        assert(kWorkspaceGroups[a.group].tab == a.tab);
+        tabs[a.tab]++;
+        groups[a.group]++;
+        if (a.large) large[a.tab]++;
     }
-    int counts[] = {5,12,4,12,3,7};
+    int counts[] = {12,12,4,12,3,7};
     for (int i = 0; i < WorkspaceTabCount; ++i) {
         assert(tabs[i] == counts[i]);
+        assert(large[i] > 0);
         assert(kWorkspaceTabs[i].label[0] && kWorkspaceTabs[i].labelRu[0]);
     }
+    for (int i = 0; i < WorkspaceGroupCount; ++i) {
+        assert(groups[i] > 0);
+        assert(kWorkspaceGroups[i].label[0] && kWorkspaceGroups[i].labelRu[0]);
+    }
+    for (int cmd : {(int)CmdToggleEditContent, (int)CmdAnnotationHighlightBrush, kWorkspaceCalloutCommand})
+        assert(byTab[WorkspaceHome].count(cmd));
+    assert(toolsByTab[WorkspaceHome].count(0));
     static_assert(kWorkspaceTabId + WorkspaceTabCount <= CmdFirstCustom);
     assert(WorkspaceActionIndex(kWorkspaceActionId - 1) == -1);
     assert(WorkspaceActionIndex(kWorkspaceActionId + kWorkspaceActionCount) == -1);
@@ -99,7 +118,7 @@ int main() {
         assert(commands.count(cmd));
     }
     for (const auto& a : kWorkspaceExtra) assert(commands.count(a.command));
-    assert(commands.size() == 40);
+    assert(commands.size() == 43);
     assert(commands.count(kWorkspaceArrowCommand));
     assert(commands.count(kWorkspaceCalloutCommand));
     assert(commands.count(CmdToggleEditContent));
@@ -122,4 +141,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 6 tabs, 43 actions, 40 commands, rail, zoom slider and responsive thresholds.")
+print("PASS: 6 tabs, 16 groups, 50 actions, 43 commands, home shortcuts and responsive thresholds.")

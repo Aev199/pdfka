@@ -1790,7 +1790,7 @@ index 5a7b9a4..22a6a37 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..4ec86cb 100644
+index 567a088..f276f7e 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -38,6 +38,7 @@
@@ -1962,7 +1962,7 @@ index 567a088..4ec86cb 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2800,395 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2800,499 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -1991,6 +1991,8 @@ index 567a088..4ec86cb 100644
 +    Pixmap* selectedGlyph = nullptr;
 +    bool light = false;
 +    bool railSelected = false;
++    bool ribbonAction = false;
++    bool large = false;
 +    bool SelectedTool() const {
 +        if (id >= kWorkspaceRailId && id < kWorkspaceRailId + kWorkspaceRailCount) return railSelected;
 +        if (id >= kWorkspaceTabId && id < kWorkspaceTabId + WorkspaceTabCount)
@@ -2012,8 +2014,13 @@ index 567a088..4ec86cb 100644
 +               (cmd == kWorkspaceCompactCommand && ownerWin->workspaceCompact);
 +    }
 +    Size GetIdealSize() override {
-+        if (compact) return {DpiScale(29), DpiScale(32)};
++        if (compact) return {DpiScale(29), DpiScale(ribbonAction ? 26 : 32)};
 +        Size sz = VirtButton::GetIdealSize();
++        if (ribbonAction) {
++            sz.dx = std::max(sz.dx, DpiScale(large ? 54 : 48));
++            sz.dy = std::max(sz.dy, DpiScale(large ? 54 : 26));
++            return sz;
++        }
 +        return {std::max(sz.dx, DpiScale(48)), sz.dy};
 +    }
 +    void Paint(VirtPaintCtx& ctx) override {
@@ -2035,8 +2042,10 @@ index 567a088..4ec86cb 100644
 +        Rect r = ctx.bounds;
 +        if (!light && selected) ctx.gfx->FillRect({r.x, r.Bottom() - DpiScale(3), r.dx, DpiScale(3)}, TbTextColor());
 +        if (!px) return;
-+        int y = compact ? (r.dy - px->height) / 2 : DpiScale(5);
-+        ctx.gfx->DrawPixmap(px, {r.x + (r.dx - px->width) / 2, r.y + y, px->width, px->height});
++        int x = (r.dx - px->width) / 2;
++        int y = compact || (ribbonAction && !large) ? (r.dy - px->height) / 2 : DpiScale(5);
++        if (ribbonAction && !large && !compact) x = isRtl ? r.dx - px->width - DpiScale(4) : DpiScale(4);
++        ctx.gfx->DrawPixmap(px, {r.x + x, r.y + y, px->width, px->height});
 +    }
 +};
 +
@@ -2050,9 +2059,32 @@ index 567a088..4ec86cb 100644
 +    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1.5"
 +    stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v14 M21 5v14 M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4" /></svg>)";
 +
++static constexpr const char* kPdfkaArrow =
++    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1.5"
++    stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20L20 4 M12 4h8v8"/></svg>)";
++static constexpr const char* kPdfkaCallout =
++    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1.5"
++    stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3h11v10H10z M13 6h5 M13 9h4 M10 12l-7 8 M3 15v5h5"/></svg>)";
++static constexpr const char* kPdfkaCompare =
++    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1.5"
++    stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v16H3z M14 4h7v16h-7z M5 9h3 M5 12h3 M16 9h3 M16 15h3"/></svg>)";
++static constexpr const char* kPdfkaOverlay =
++    R"(<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke-width="1.5"
++    stroke="currentColor" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h13v13H3z M8 8h13v13H8z"/></svg>)";
++
 +static const char* WorkspaceIcon(int cmd) {
 +    switch (cmd) {
 +        case kWorkspaceCompactCommand: return gIconArrowsDiagonalMinimize;
++        case CmdCopySelection: return gIconCopy;
++        case CmdZoomFitPage: return gIconLayoutSinglePage;
++        case CmdZoomFitWidth: return kPdfkaScale;
++        case CmdCompareWithFile: return kPdfkaCompare;
++        case CmdRevisionOverlay: return kPdfkaOverlay;
++        case CmdMergePDF: return gIconCopy;
++        case CmdInsertPdfPages: return gIconHomeThumbnails;
++        case CmdPdfExtractPages: return gIconSaveToNewFile;
++        case CmdPdfReplacePages: return gIconRotateRight;
++        case CmdReviewAnnotations: return gIconListDetails;
 +        case CmdUndo: return gIconUndo;
 +        case CmdRedo: return gIconRedo;
 +        case CmdSinglePageView: return gIconLayoutSinglePage;
@@ -2061,8 +2093,8 @@ index 567a088..4ec86cb 100644
 +        case CmdRotatePdfPageRight: return gIconRotateRight;
 +        case CmdCreateAnnotCircle: return gIconAnnotCircle;
 +        case CmdCreateAnnotInk: return gIconAnnotInk;
-+        case kWorkspaceArrowCommand: return gIconAnnotLine;
-+        case kWorkspaceCalloutCommand: return gIconAnnotFreeText;
++        case kWorkspaceArrowCommand: return kPdfkaArrow;
++        case kWorkspaceCalloutCommand: return kPdfkaCallout;
 +        case CmdToggleEditContent: return gIconEditAnnotations;
 +        case CmdSaveAnnotations: return gIconSave;
 +        case CmdToggleSidebar: return gIconSidebar;
@@ -2124,7 +2156,7 @@ index 567a088..4ec86cb 100644
 +        }
 +        if (!svg) { b->glyph = b->muted = b->selectedGlyph = nullptr; return; }
 +        Str icon(svg);
-+        int size = DpiScale(21);
++        int size = DpiScale(b->ribbonAction ? (b->large ? 26 : 17) : 21);
 +        b->selectedGlyph = b->light ? GetCachedPixmapForSvg(icon, size, size, kColWhite, kPdfkaTeal) : nullptr;
 +        b->glyph = GetCachedPixmapForSvg(icon, size, size, b->light ? kPdfkaInk : TbTextColor(), TbBgColor());
 +        b->muted = GetCachedPixmapForSvg(icon, size, size, TbDisabledColor(), TbBgColor());
@@ -2138,6 +2170,9 @@ index 567a088..4ec86cb 100644
 +            b->SetColor(kColBtnText, kPdfkaInk);
 +            b->SetColor(kColBtnBgHover, MkRgb(224, 242, 241));
 +        }
++    }
++    for (auto* label : tb->workspaceGroupLabels) {
++        label->SetColor(kColText, PdfkaLight() ? MkRgb(73, 94, 109) : TbTextColor());
 +    }
 +    for (auto* w : tb->railItems) style(w, kWorkspaceExtra[w->id - kWorkspaceRailId]);
 +}
@@ -2165,9 +2200,14 @@ index 567a088..4ec86cb 100644
 +        }
 +    };
 +    setVisibility(tb->workspaceContainer, ctx->isDocLoaded && ctx->isPdf ? Visibility::Visible : Visibility::Collapse);
++    for (int i = 0; i < len(tb->workspaceGroups); ++i) {
++        setVisibility(tb->workspaceGroups[i], kWorkspaceGroups[i].tab == tb->workspaceTab ? Visibility::Visible : Visibility::Collapse);
++    }
 +    for (auto* w : tb->workspaceItems) {
 +        const auto& action = kWorkspaceActions[WorkspaceActionIndex(w->id)];
-+        setVisibility(w, action.tab == tb->workspaceTab ? Visibility::Visible : Visibility::Collapse);
++        bool active = action.tab == tb->workspaceTab;
++        setVisibility(w, active ? Visibility::Visible : Visibility::Collapse);
++        if (!active) continue;
 +        int cmd = action.command;
 +        bool enabled = !cmd || WorkspaceActionEnabled(win, ctx, cmd);
 +        if (w->IsEnabled() != enabled) w->SetIsEnabled(enabled);
@@ -2194,6 +2234,12 @@ index 567a088..4ec86cb 100644
 +    for (auto* w : tb->workspaceTabs) {
 +        Rect r = w->BoundsInWindow();
 +        out.Append(fmt("tab=%d rect=%d,%d,%d,%d\n", w->id - kWorkspaceTabId, r.x, r.y, r.dx, r.dy));
++    }
++    for (int i = 0; i < len(tb->workspaceGroups); ++i) {
++        auto* group = tb->workspaceGroups[i];
++        if (group->GetVisibility() != Visibility::Visible) continue;
++        Rect r = group->lastBounds;
++        out.Append(fmt("group=%d rect=%d,%d,%d,%d\n", i, r.x, r.y, r.dx, r.dy));
 +    }
 +    for (auto* w : tb->workspaceItems) {
 +        if (w->GetVisibility() != Visibility::Visible) continue;
@@ -2274,19 +2320,26 @@ index 567a088..4ec86cb 100644
 +
 +static bool WorkspacePrototypeEnabled();
 +
-+static void PaintWorkspaceGroups(MainWindow*, VirtHostPaintEvent* ev) {
++static void PaintWorkspaceGroups(MainWindow* win, VirtHostPaintEvent* ev) {
 +    Rect bar = ev->clientRect;
 +    Color line = PdfkaLight() ? kPdfkaLine : TbDisabledColor();
 +    ev->gfx->FillRect({bar.x, bar.Bottom() - 1, bar.dx, 1}, line);
++    for (auto* group : win->toolbarVirt->workspaceGroups) {
++        if (group->GetVisibility() != Visibility::Visible) continue;
++        Rect r = group->lastBounds;
++        if (r.dx <= 0 || r.dy <= 0) continue;
++        int x = IsUIRtl() ? r.x : r.Right() - 1;
++        ev->gfx->FillRect({x, r.y + DpiScale(2), 1, std::max(1, r.dy - DpiScale(4))}, line);
++    }
 +}
 +
 +static ILayout* BuildWorkspaceRow(MainWindow* win, int padX) {
 +    ToolbarVirt* tb = win->toolbarVirt;
 +    auto* row = new Wrap();
-+    row->alignCross = CrossAxisAlign::CrossCenter;
++    row->alignCross = CrossAxisAlign::CrossStart;
 +    row->rtl = IsUIRtl();
-+    row->colGap = DpiScale(1);
-+    row->rowGap = DpiScale(2);
++    row->colGap = DpiScale(3);
++    row->rowGap = DpiScale(3);
 +    auto* tabs = new Wrap();
 +    tabs->alignCross = CrossAxisAlign::CrossCenter;
 +    tabs->rtl = row->rtl;
@@ -2304,22 +2357,73 @@ index 567a088..4ec86cb 100644
 +        VecAppend(tb->workspaceTabs, (VirtCtrl*)b);
 +        tabs->AddChild(b);
 +    }
-+    for (int i = 0; i < kWorkspaceActionCount; i++) {
-+        const auto& item = kWorkspaceActions[i];
-+        Str label = WorkspaceLabel(item.label, item.labelRu);
-+        auto* b = new WorkspaceButton(label, tb->platformFont);
-+        b->ownerWin = win;
-+        b->id = kWorkspaceActionId + i;
-+        b->isRtl = row->rtl;
-+        b->cornerRadius = DpiScale(6);
-+        b->textPadding = {DpiScale(28), DpiScale(5), DpiScale(4), DpiScale(5)};
-+        if (item.measureTool < 0 && !WorkspaceIcon(item.command)) b->textPadding = DpiScaledInsets(6);
-+        if (item.command <= CmdLast && item.measureTool < 0) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
-+        else b->SetTooltip(label);
-+        b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
-+        VecAppend(tb->workspaceItems, (VirtCtrl*)b);
-+        row->AddChild(b);
-+        b->SetVisibility(item.tab == tb->workspaceTab ? Visibility::Visible : Visibility::Collapse);
++    // Each group is a self-contained ribbon column set. Large actions span
++    // two compact action rows; the group caption stays with its commands.
++    for (int g = 0; g < WorkspaceGroupCount; ++g) {
++        const auto& info = kWorkspaceGroups[g];
++        auto* group = new VBox();
++        group->alignCross = CrossAxisAlign::Stretch;
++        group->gap = DpiScale(2);
++        auto* commands = new HBox();
++        commands->rtl = row->rtl;
++        commands->alignCross = CrossAxisAlign::CrossCenter;
++        commands->gap = DpiScale(2);
++        commands->minDy = DpiScale(54);
++        VBox* stack = nullptr;
++        int stackCount = 0;
++        for (int i = 0; i < kWorkspaceActionCount; ++i) {
++            const auto& item = kWorkspaceActions[i];
++            if (item.group != g) continue;
++            Str label = WorkspaceLabel(item.label, item.labelRu);
++            auto* b = new WorkspaceButton(label, tb->platformFont);
++            b->ownerWin = win;
++            b->id = kWorkspaceActionId + i;
++            b->isRtl = row->rtl;
++            b->cornerRadius = DpiScale(4);
++            b->ribbonAction = true;
++            b->large = item.large;
++            bool hasIcon = item.measureTool >= 0 || WorkspaceIcon(item.command);
++            if (b->large) {
++                b->align = VirtTextAlign::Center;
++                b->textPadding = {DpiScale(32), DpiScale(5), DpiScale(4), DpiScale(5)};
++            } else {
++                b->textPadding = {DpiScale(3), DpiScale(5), DpiScale(3), DpiScale(hasIcon ? 24 : 5)};
++                if (row->rtl) std::swap(b->textPadding.left, b->textPadding.right);
++            }
++            if (item.command <= CmdLast && item.measureTool < 0) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
++            else b->SetTooltip(label);
++            b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
++            VecAppend(tb->workspaceItems, (VirtCtrl*)b);
++            if (b->large) {
++                commands->AddChild(b);
++                stack = nullptr;
++                stackCount = 0;
++            } else {
++                if (!stack || stackCount == 2) {
++                    stack = new VBox();
++                    stack->alignCross = CrossAxisAlign::Stretch;
++                    stack->gap = DpiScale(2);
++                    commands->AddChild(stack);
++                    stackCount = 0;
++                }
++                stack->AddChild(b);
++                ++stackCount;
++            }
++            b->SetVisibility(item.tab == tb->workspaceTab ? Visibility::Visible : Visibility::Collapse);
++        }
++        auto* caption = NewVirtText({
++            .s = WorkspaceLabel(info.label, info.labelRu),
++            .font = tb->platformFont,
++            .align = VirtTextAlign::Center,
++        });
++        caption->SetFlag(vwfNoHitTest, true);
++        VecAppend(tb->workspaceGroupLabels, caption);
++        group->AddChild(commands);
++        group->AddChild(caption);
++        auto* padded = new Padding(group, DpiScaledInsets(0, 6));
++        VecAppend(tb->workspaceGroups, (ILayout*)padded);
++        row->AddChild(padded);
++        padded->SetVisibility(info.tab == tb->workspaceTab ? Visibility::Visible : Visibility::Collapse);
 +    }
 +    if (tb->railHost) {
 +        auto* rail = new VBox();
@@ -2358,19 +2462,21 @@ index 567a088..4ec86cb 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3201,11 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3305,13 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
 +    tb->workspaceContainer = nullptr;
 +    VecReset(tb->workspaceItems);
 +    VecReset(tb->workspaceTabs);
++    VecReset(tb->workspaceGroups);
++    VecReset(tb->workspaceGroupLabels);
 +    VecReset(tb->railItems);
 +    tb->pdfZoom = nullptr;
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3215,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3321,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2379,7 +2485,7 @@ index 567a088..4ec86cb 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3303,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3409,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2388,7 +2494,7 @@ index 567a088..4ec86cb 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3319,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3425,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2411,7 +2517,7 @@ index 567a088..4ec86cb 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3382,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3488,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2421,7 +2527,7 @@ index 567a088..4ec86cb 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3398,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3504,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2435,7 +2541,7 @@ index 567a088..4ec86cb 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3426,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3532,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2444,7 +2550,7 @@ index 567a088..4ec86cb 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3462,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3568,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2468,7 +2574,7 @@ index 567a088..4ec86cb 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3514,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3620,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2480,7 +2586,7 @@ index 567a088..4ec86cb 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3544,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3650,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2494,7 +2600,7 @@ index 567a088..4ec86cb 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3589,26 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3695,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2502,16 +2608,12 @@ index 567a088..4ec86cb 100644
 +    ToolbarVirt* tb = win->toolbarVirt;
 +    if (!tb || !tb->workspaceHost || dx <= 0) return 0;
 +    if (tb->workspaceContainer && tb->workspaceContainer->GetVisibility() != Visibility::Collapse) {
-+        // Keep the command names in tooltips even when the row is icon-only.
-+        int namedWidth = DpiScale(70);
++        // Keep major commands and group captions legible. Compact secondary
++        // icon buttons on narrow windows; wrap complete groups, not loose tools.
++        bool compact = WorkspaceCompact(dx, DpiScale(760), win->workspaceCompact);
 +        for (auto* w : tb->workspaceItems) {
 +            auto* b = static_cast<WorkspaceButton*>(w);
-+            if (w->GetVisibility() != Visibility::Collapse) namedWidth += std::max(b->VirtButton::GetIdealSize().dx, DpiScale(48));
-+        }
-+        bool compact = WorkspaceCompact(dx, namedWidth, win->workspaceCompact);
-+        for (auto* w : tb->workspaceItems) {
-+            auto* b = static_cast<WorkspaceButton*>(w);
-+            b->compact = compact && b->glyph != nullptr;
++            b->compact = compact && !b->large && b->glyph != nullptr;
 +        }
 +        return tb->workspaceContainer->MinIntrinsicHeight(dx);
 +    }
@@ -2521,7 +2623,7 @@ index 567a088..4ec86cb 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3618,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3720,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2549,7 +2651,7 @@ index 567a088..4ec86cb 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +3776,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3878,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2561,7 +2663,7 @@ index 567a088..4ec86cb 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +3816,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3918,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2594,7 +2696,7 @@ index 567a088..4ec86cb 100644
 +    return DpiScale(compact ? 40 : 72);
 +}
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..945520a 100644
+index 1d87d0b..5e8a4e4 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
 @@ -19,11 +19,17 @@ struct VirtText;
@@ -2615,7 +2717,7 @@ index 1d87d0b..945520a 100644
  void ReCreateToolbar(MainWindow* win);
  void DestroyToolbar(MainWindow* win);
  void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
-@@ -148,6 +154,16 @@ struct ToolbarVirt {
+@@ -148,6 +154,18 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
@@ -2628,16 +2730,18 @@ index 1d87d0b..945520a 100644
 +    ILayout* workspaceContainer = nullptr;
 +    Vec<VirtCtrl*> workspaceItems;
 +    Vec<VirtCtrl*> workspaceTabs;
++    Vec<ILayout*> workspaceGroups;
++    Vec<VirtText*> workspaceGroupLabels;
 +    int workspaceTab = 0;
      VirtText* pageLabel = nullptr;
      VirtText* pageLabel2 = nullptr; // "Page:" before pageEdit, only for HasChapters() docs
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..9aba0cd
+index 0000000..c30ec76
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,179 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -2648,12 +2752,49 @@ index 0000000..9aba0cd
 +    WorkspaceTabCount
 +};
 +
++enum WorkspaceGroup {
++    GroupHomeFile, GroupHomeSearch, GroupHomeView, GroupHomeQuick,
++    GroupViewPanels, GroupViewLayout, GroupViewDrawing,
++    GroupMeasureTools, GroupMeasureScale,
++    GroupMarkupText, GroupMarkupShapes, GroupMarkupReview,
++    GroupEditContent, GroupEditHistory,
++    GroupDocumentCompare, GroupDocumentPages,
++    WorkspaceGroupCount
++};
++
++struct WorkspaceGroupInfo {
++    WorkspaceTab tab;
++    const char* label;
++    const char* labelRu;
++};
++inline constexpr WorkspaceGroupInfo kWorkspaceGroups[] = {
++    {WorkspaceHome, "File", "Файл"},
++    {WorkspaceHome, "Search and clipboard", "Поиск и буфер"},
++    {WorkspaceHome, "Page view", "Масштаб"},
++    {WorkspaceHome, "Quick tools", "Быстрые инструменты"},
++    {WorkspaceView, "Navigation panels", "Панели навигации"},
++    {WorkspaceView, "Page layout", "Вид страницы"},
++    {WorkspaceView, "Drawing and workspace", "Чертёж и окно"},
++    {WorkspaceMeasure, "Measure", "Измерение"},
++    {WorkspaceMeasure, "Scale", "Масштаб"},
++    {WorkspaceMarkup, "Text and notes", "Текст и заметки"},
++    {WorkspaceMarkup, "Graphics", "Графика"},
++    {WorkspaceMarkup, "Review", "Проверка"},
++    {WorkspaceEdit, "Page objects", "Объекты страницы"},
++    {WorkspaceEdit, "History", "История"},
++    {WorkspaceDocument, "Revisions", "Редакции"},
++    {WorkspaceDocument, "Pages", "Листы"},
++};
++static_assert(sizeof(kWorkspaceGroups) / sizeof(kWorkspaceGroups[0]) == WorkspaceGroupCount);
++
 +struct WorkspaceActionInfo {
 +    int command;
 +    const char* label;
 +    const char* labelRu;
 +    int measureTool = -1;
 +    WorkspaceTab tab = WorkspaceHome;
++    WorkspaceGroup group = GroupHomeFile;
++    bool large = false;
 +};
 +
 +struct WorkspaceTabInfo {
@@ -2676,54 +2817,61 @@ index 0000000..9aba0cd
 +}
 +
 +inline constexpr WorkspaceActionInfo kWorkspaceActions[] = {
-+    {CmdOpenFile, "Open", "Открыть"},
-+    {CmdSaveAnnotations, "Save changes", "Сохранить"},
-+    {CmdPrint, "Print", "Печать"},
-+    {CmdFindInFiles, "Search files", "Поиск в PDF"},
-+    {CmdProperties, "Properties", "Свойства"},
++    {CmdOpenFile, "Open", "Открыть", -1, WorkspaceHome, GroupHomeFile, true},
++    {CmdSaveAnnotations, "Save changes", "Сохранить", -1, WorkspaceHome, GroupHomeFile},
++    {CmdPrint, "Print", "Печать", -1, WorkspaceHome, GroupHomeFile},
++    {CmdFindInFiles, "Search files", "Поиск в PDF", -1, WorkspaceHome, GroupHomeSearch, true},
++    {CmdCopySelection, "Copy", "Копировать", -1, WorkspaceHome, GroupHomeSearch},
++    {CmdProperties, "Properties", "Свойства", -1, WorkspaceHome, GroupHomeSearch},
++    {CmdZoomFitPage, "Fit page", "По странице", -1, WorkspaceHome, GroupHomeView},
++    {CmdZoomFitWidth, "Fit width", "По ширине", -1, WorkspaceHome, GroupHomeView},
++    {CmdToggleEditContent, "Edit content", "Правка PDF", -1, WorkspaceHome, GroupHomeQuick, true},
++    {CmdMeasure, "Length", "Длина", 0, WorkspaceHome, GroupHomeQuick, true},
++    {CmdAnnotationHighlightBrush, "Highlight", "Маркер", -1, WorkspaceHome, GroupHomeQuick},
++    {kWorkspaceCalloutCommand, "Callout", "Выноска", -1, WorkspaceHome, GroupHomeQuick},
 +
-+    {CmdToggleThumbnails, "Pages", "Листы", -1, WorkspaceView},
-+    {CmdToggleBookmarks, "Bookmarks", "Закладки", -1, WorkspaceView},
-+    {CmdToggleLayers, "Layers", "Слои", -1, WorkspaceView},
-+    {CmdToggleSidebar, "Sidebar", "Панель", -1, WorkspaceView},
-+    {CmdZoomToSelection, "Zoom selection", "К выделению", -1, WorkspaceView},
-+    {CmdSinglePageView, "Single page", "Одна страница", -1, WorkspaceView},
-+    {CmdFacingView, "Facing pages", "Две страницы", -1, WorkspaceView},
-+    {CmdToggleContinuousView, "Continuous view", "Непрерывно", -1, WorkspaceView},
-+    {CmdToggleSplitView, "Split view", "Два вида", -1, WorkspaceView},
-+    {CmdToggleLineWeights, "Line weights", "Толщины", -1, WorkspaceView},
-+    {CmdToggleEngineeringDrawingEnhance, "Enhance drawing", "Чёткость", -1, WorkspaceView},
-+    {kWorkspaceCompactCommand, "Compact toolbar", "Компактно", -1, WorkspaceView},
++    {CmdToggleThumbnails, "Pages", "Листы", -1, WorkspaceView, GroupViewPanels},
++    {CmdToggleBookmarks, "Bookmarks", "Закладки", -1, WorkspaceView, GroupViewPanels},
++    {CmdToggleLayers, "Layers", "Слои", -1, WorkspaceView, GroupViewPanels},
++    {CmdToggleSidebar, "Sidebar", "Панель", -1, WorkspaceView, GroupViewPanels},
++    {CmdZoomToSelection, "Zoom selection", "К выделению", -1, WorkspaceView, GroupViewLayout, true},
++    {CmdSinglePageView, "Single page", "Одна страница", -1, WorkspaceView, GroupViewLayout},
++    {CmdFacingView, "Facing pages", "Две страницы", -1, WorkspaceView, GroupViewLayout},
++    {CmdToggleContinuousView, "Continuous", "Непрерывно", -1, WorkspaceView, GroupViewLayout},
++    {CmdToggleSplitView, "Split view", "Два вида", -1, WorkspaceView, GroupViewLayout},
++    {CmdToggleLineWeights, "Line weights", "Толщины", -1, WorkspaceView, GroupViewDrawing, true},
++    {CmdToggleEngineeringDrawingEnhance, "Enhance drawing", "Чёткость", -1, WorkspaceView, GroupViewDrawing},
++    {kWorkspaceCompactCommand, "Compact toolbar", "Компактно", -1, WorkspaceView, GroupViewDrawing},
 +
-+    {CmdMeasure, "Length", "Длина", 0, WorkspaceMeasure},
-+    {CmdMeasure, "Perimeter", "Периметр", 6, WorkspaceMeasure},
-+    {CmdMeasure, "Area", "Площадь", 5, WorkspaceMeasure},
-+    {CmdMeasure, "Calibrate", "Калибровка", 4, WorkspaceMeasure},
++    {CmdMeasure, "Length", "Длина", 0, WorkspaceMeasure, GroupMeasureTools, true},
++    {CmdMeasure, "Perimeter", "Периметр", 6, WorkspaceMeasure, GroupMeasureTools, true},
++    {CmdMeasure, "Area", "Площадь", 5, WorkspaceMeasure, GroupMeasureTools, true},
++    {CmdMeasure, "Calibrate", "Калибровка", 4, WorkspaceMeasure, GroupMeasureScale, true},
 +
-+    {CmdToggleEditPDF, "Mark up", "Правка разметки", -1, WorkspaceMarkup},
-+    {CmdAnnotationHighlightBrush, "Highlight", "Маркер", -1, WorkspaceMarkup},
-+    {CmdCreateAnnotFreeText, "Text", "Надпись", -1, WorkspaceMarkup},
-+    {CmdCreateAnnotText, "Note", "Заметка", -1, WorkspaceMarkup},
-+    {CmdCreateAnnotLine, "Line", "Линия", -1, WorkspaceMarkup},
-+    {CmdCreateAnnotSquare, "Rectangle", "Рамка", -1, WorkspaceMarkup},
-+    {kWorkspaceArrowCommand, "Arrow", "Стрелка", -1, WorkspaceMarkup},
-+    {kWorkspaceCalloutCommand, "Callout", "Выноска", -1, WorkspaceMarkup},
-+    {CmdCreateAnnotCircle, "Ellipse", "Эллипс", -1, WorkspaceMarkup},
-+    {CmdCreateAnnotInk, "Ink", "Карандаш", -1, WorkspaceMarkup},
-+    {CmdFindAnnotation, "Comments", "Комментарии", -1, WorkspaceMarkup},
-+    {CmdReviewAnnotations, "Review status", "Статусы", -1, WorkspaceMarkup},
++    {CmdAnnotationHighlightBrush, "Highlight", "Маркер", -1, WorkspaceMarkup, GroupMarkupText, true},
++    {CmdCreateAnnotFreeText, "Text", "Надпись", -1, WorkspaceMarkup, GroupMarkupText},
++    {CmdCreateAnnotText, "Note", "Заметка", -1, WorkspaceMarkup, GroupMarkupText},
++    {kWorkspaceCalloutCommand, "Callout", "Выноска", -1, WorkspaceMarkup, GroupMarkupText, true},
++    {CmdCreateAnnotLine, "Line", "Линия", -1, WorkspaceMarkup, GroupMarkupShapes},
++    {CmdCreateAnnotSquare, "Rectangle", "Рамка", -1, WorkspaceMarkup, GroupMarkupShapes},
++    {kWorkspaceArrowCommand, "Arrow", "Стрелка", -1, WorkspaceMarkup, GroupMarkupShapes, true},
++    {CmdCreateAnnotCircle, "Ellipse", "Эллипс", -1, WorkspaceMarkup, GroupMarkupShapes},
++    {CmdCreateAnnotInk, "Ink", "Карандаш", -1, WorkspaceMarkup, GroupMarkupShapes},
++    {CmdToggleEditPDF, "Mark up", "Правка", -1, WorkspaceMarkup, GroupMarkupReview, true},
++    {CmdFindAnnotation, "Comments", "Комментарии", -1, WorkspaceMarkup, GroupMarkupReview},
++    {CmdReviewAnnotations, "Review status", "Статусы", -1, WorkspaceMarkup, GroupMarkupReview},
 +
-+    {CmdToggleEditContent, "Edit page content", "Правка содержимого", -1, WorkspaceEdit},
-+    {CmdUndo, "Undo", "Отменить", -1, WorkspaceEdit},
-+    {CmdRedo, "Redo", "Повторить", -1, WorkspaceEdit},
++    {CmdToggleEditContent, "Edit page content", "Правка содержимого", -1, WorkspaceEdit, GroupEditContent, true},
++    {CmdUndo, "Undo", "Отменить", -1, WorkspaceEdit, GroupEditHistory},
++    {CmdRedo, "Redo", "Повторить", -1, WorkspaceEdit, GroupEditHistory},
 +
-+    {CmdCompareWithFile, "Compare", "Сравнить", -1, WorkspaceDocument},
-+    {CmdRevisionOverlay, "Revision overlay", "Наложение", -1, WorkspaceDocument},
-+    {CmdMergePDF, "Merge PDFs", "Объединить", -1, WorkspaceDocument},
-+    {CmdInsertPdfPages, "Insert", "Вставить", -1, WorkspaceDocument},
-+    {CmdPdfExtractPages, "Extract", "Извлечь", -1, WorkspaceDocument},
-+    {CmdPdfReplacePages, "Replace", "Заменить", -1, WorkspaceDocument},
-+    {CmdRotatePdfPageRight, "Rotate page", "Повернуть лист", -1, WorkspaceDocument},
++    {CmdCompareWithFile, "Compare", "Сравнить", -1, WorkspaceDocument, GroupDocumentCompare, true},
++    {CmdRevisionOverlay, "Revision overlay", "Наложение", -1, WorkspaceDocument, GroupDocumentCompare, true},
++    {CmdMergePDF, "Merge PDFs", "Объединить", -1, WorkspaceDocument, GroupDocumentPages, true},
++    {CmdInsertPdfPages, "Insert", "Вставить", -1, WorkspaceDocument, GroupDocumentPages},
++    {CmdPdfExtractPages, "Extract", "Извлечь", -1, WorkspaceDocument, GroupDocumentPages},
++    {CmdPdfReplacePages, "Replace", "Заменить", -1, WorkspaceDocument, GroupDocumentPages},
++    {CmdRotatePdfPageRight, "Rotate page", "Повернуть лист", -1, WorkspaceDocument, GroupDocumentPages},
 +};
 +
 +// The navigation rail remains available on all tabs.

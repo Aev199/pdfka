@@ -15,7 +15,8 @@ from test_arrow import capture, EXE, SHOTS
 from test_content_edit import fixture
 
 NAMES = ("home", "view", "measure", "markup", "edit", "document")
-COUNTS = (5, 12, 4, 12, 3, 7)
+COUNTS = (12, 12, 4, 12, 3, 7)
+GROUPS = (range(0,4), range(4,7), range(7,9), range(9,12), range(12,14), range(14,16))
 
 def state(pipe):
     dump = request(pipe, 74, ["ribbon", 0, 0])
@@ -25,8 +26,10 @@ def state(pipe):
         r"tab=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)", dump)}
     actions = [tuple(map(int, m)) for m in re.findall(
         r"action=(\d+),(-?\d+),(\d+) enabled=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)", dump)]
+    groups = {int(m[0]): tuple(map(int, m[1:])) for m in re.findall(
+        r"group=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)", dump)}
     assert set(tabs) == set(range(len(NAMES))), dump
-    return int(active[1]), tabs, actions
+    return int(active[1]), tabs, actions, groups
 
 def run(u, pdf, profile):
     profile.mkdir()
@@ -64,17 +67,39 @@ def run(u, pdf, profile):
                 idle()
 
             def verify(i):
-                active, tabs, actions = state(pipe)
+                active, tabs, actions, groups = state(pipe)
                 assert active == i and len(actions) == COUNTS[i], (i, active, actions)
                 assert all(a[2] == i for a in actions), actions
+                assert set(groups) == set(GROUPS[i]), groups
+                def inside(a, b):
+                    x,y,w,h = a
+                    X,Y,W,H = b
+                    return X <= x and Y <= y and x+w <= X+W and y+h <= Y+H
+                for a in actions:
+                    assert sum(inside(a[4:], g) for g in groups.values()) == 1, (a, groups)
+                for group in groups.values():
+                    assert any(inside(a[4:], group) for a in actions), group
+                if i != 2:
+                    heights = [a[-1] for a in actions]
+                    assert max(heights) >= 1.5*min(heights), heights
+                for j, a in enumerate(actions):
+                    x,y,w,h = a[4:]
+                    for b in actions[j+1:]:
+                        X,Y,W,H = b[4:]
+                        assert x+w <= X or X+W <= x or y+h <= Y or Y+H <= y, (a,b)
                 rc = W.RECT()
                 assert u.GetWindowRect(ribbon, C.byref(rc))
-                for x,y,w,height in list(tabs.values()) + [a[4:] for a in actions]:
+                for x,y,w,height in list(tabs.values()) + list(groups.values()) + [a[4:] for a in actions]:
                     assert w > 0 and height > 0, (x,y,w,height)
                     assert x >= 0 and y >= 0 and x+w <= rc.right-rc.left and y+height <= rc.bottom-rc.top, (x,y,w,height)
                 return tabs, actions
 
-            tabs, _ = verify(0)
+            tabs, actions = verify(0)
+            quick_edit = next(a for a in actions if a[0] == 655)
+            click(quick_edit[4:])
+            assert "on=1" in request(pipe, 203, ["state"])
+            click(quick_edit[4:])
+            assert "on=0" in request(pipe, 203, ["state"])
             for i, label in enumerate(NAMES):
                 if i:
                     click(tabs[i])
@@ -97,8 +122,8 @@ def run(u, pdf, profile):
             for i in (3, 1, 0, 2, 4, 5):
                 click(tabs[i])
                 tabs, _ = verify(i)
-                if i == 3:
-                    capture(h, "ribbon-narrow-markup")
+                if i in (0, 3):
+                    capture(h, "ribbon-narrow-" + NAMES[i])
     finally:
         timer.cancel()
         if proc.poll() is None:
@@ -111,5 +136,6 @@ if __name__ == "__main__":
         root = Path(directory)
         pdf = root / "ribbon.pdf"
         fixture(pdf)
-        run(api(), pdf, root / "profile")
-    print("PASS: native ribbon tabs, command isolation, page editing toggle and narrow-window accessibility")
+        plan = Path("Site-plan.pdf").resolve()
+        run(api(), plan if plan.exists() else pdf, root / "profile")
+    print("PASS: native grouped ribbon, two button sizes, command isolation, home shortcuts and narrow-window accessibility")
