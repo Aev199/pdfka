@@ -27,6 +27,8 @@ assert arrow, "Missing native arrow creation"
 calls = re.findall(r"\b(pdf_[a-z_]+)\(", arrow.group(1))
 assert calls and all(call in exports for call in calls), f"Unexported MuPDF API: {calls}"
 assert "pdf_set_annot_line_end_style" in calls and "PDF_ANNOT_LE_CLOSED_ARROW" in arrow.group(1)
+assert {"pdf_annot_intent", "pdf_set_annot_intent", "pdf_annot_callout_line", "pdf_annot_callout_style",
+        "pdf_set_annot_callout_style", "pdf_set_annot_callout_point"} <= exports
 
 test = r'''
 #include <cassert>
@@ -66,7 +68,7 @@ int main() {
     std::set<int> commands;
     auto check = [&](const WorkspaceActionInfo& a) {
         assert(a.label[0] && a.labelRu[0]);
-        assert((a.command > CmdFirst && a.command <= CmdLast) || a.command == kWorkspaceArrowCommand);
+        assert((a.command > CmdFirst && a.command <= CmdLast) || a.command == kWorkspaceArrowCommand || a.command == kWorkspaceCalloutCommand);
         if (a.command == CmdMeasure) {
             assert(tools.insert(a.measureTool).second);
             commands.insert(a.command);
@@ -89,8 +91,11 @@ int main() {
         assert(commands.count(cmd));
     }
     for (const auto& a : kWorkspaceExtra) check(a);
-    assert(commands.size() == 35);
+    assert(commands.size() == 36);
     assert(commands.count(kWorkspaceArrowCommand));
+    assert(commands.count(kWorkspaceCalloutCommand));
+    static_assert(WorkspaceBaseCommand(kWorkspaceCalloutCommand) == CmdCreateAnnotFreeText);
+    static_assert(kWorkspaceCalloutCommand < kWorkspaceActionId);
     static_assert(WorkspaceBaseCommand(kWorkspaceArrowCommand) == CmdCreateAnnotLine);
     static_assert(kWorkspaceArrowCommand < kWorkspaceActionId);
     int rail[] = {CmdToggleThumbnails, CmdToggleBookmarks, CmdToggleLayers, CmdFindAnnotation, CmdToggleSidebar};
@@ -108,4 +113,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 35 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")
+print("PASS: 36 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")

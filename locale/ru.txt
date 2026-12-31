@@ -196,3 +196,8 @@ ru:Ошибка калибровки или единиц объёма.
 
 :Place arrow. Click the start, then the tip. **Shift** to constrain. **Esc** to cancel.
 ru:Стрелка: укажите начало, затем наконечник. **Shift** — ограничение угла. **Esc** — отмена.
+
+:Place callout. Click the tip, then the text box. **Esc** to cancel.
+ru:Выноска: укажите наконечник, затем текстовый блок. **Esc** — отмена.
+:Callout text
+ru:Примечание

@@ -22,8 +22,30 @@ index 6c23307..e850185 100644
    field(
      "ContentSha1",
      Str,
+diff --git a/ext/mupdf/source/pdf/pdf-annot.c b/ext/mupdf/source/pdf/pdf-annot.c
+index 85fad34..22c161c 100644
+--- a/ext/mupdf/source/pdf/pdf-annot.c
++++ b/ext/mupdf/source/pdf/pdf-annot.c
+@@ -1348,7 +1348,7 @@ pdf_set_annot_rect(fz_context *ctx, pdf_annot *annot, fz_rect rect)
+ 		pdf_dict_put_rect(ctx, annot->obj, PDF_NAME(Rect), rect);
+ 
+ 		/* recalculate callout line as necessary */
+-		if (pdf_annot_has_callout(ctx, annot))
++		if (pdf_annot_has_callout(ctx, annot) && pdf_annot_intent(ctx, annot) == PDF_ANNOT_IT_FREETEXT_CALLOUT)
+ 		{
+ 			pdf_set_annot_callout_point(ctx, annot, pdf_annot_callout_point(ctx, annot));
+ 		}
+@@ -4070,6 +4070,8 @@ void pdf_set_annot_callout_line(fz_context *ctx, pdf_annot *annot, fz_point call
+ 		if (n == 2 || n == 3)
+ 		{
+ 			pdf_page_transform(ctx, annot->page, NULL, &page_ctm);
++			/* Callout points are page coordinates; /CL is PDF user space. */
++			page_ctm = fz_invert_matrix(page_ctm);
+ 			obj = pdf_dict_put_array(ctx, annot->obj, PDF_NAME(CL), n * 2);
+ 			for (i = 0; i < n; ++i)
+ 			{
 diff --git a/src/AnnotPlacement.cpp b/src/AnnotPlacement.cpp
-index 6eafb39..dec0f75 100644
+index 6eafb39..2441435 100644
 --- a/src/AnnotPlacement.cpp
 +++ b/src/AnnotPlacement.cpp
 @@ -2,6 +2,7 @@
@@ -34,11 +56,20 @@ index 6eafb39..dec0f75 100644
  #include "base/Pixmap.h"
  #include "base/GdiPlusUtil.h"
  #include "base/GuessFileType.h"
-@@ -459,6 +460,23 @@ static void PaintLinePlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
+@@ -458,7 +459,32 @@ static void PaintLinePlacement(MainWindow* win, HDC hdc, DisplayModel* dm) {
+     gs.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
      Gdiplus::Color blue(255, 0, 80, 200);
      Gdiplus::Pen pen(blue, (Gdiplus::REAL)std::max(DpiScale(2), 1));
++    bool callout = GetCommandBoolArg(FindCustomCommand(p.cmdId), kCmdArgCallout, false);
++    if (callout) {
++        RectF box = CalloutPlacementBox(dm, pageNo, end);
++        Rect screen = dm->CvtToScreen(pageNo, box);
++        end = dm->CvtToScreen(pageNo, CalloutBoxAttachment(box, p.start));
++        std::swap(start, end); // arrow points to first click
++        gs.DrawRectangle(&pen, screen.x, screen.y, screen.dx, screen.dy);
++    }
      gs.DrawLine(&pen, start.x, start.y, end.x, end.y);
-+    if (GetCommandBoolArg(FindCustomCommand(p.cmdId), kCmdArgArrow, false)) {
++    if (callout || GetCommandBoolArg(FindCustomCommand(p.cmdId), kCmdArgArrow, false)) {
 +        // Preview the tip at the second click; the saved PDF appearance is MuPDF's.
 +        double dx = end.x - start.x;
 +        double dy = end.y - start.y;
@@ -1427,10 +1458,10 @@ index 84b39ae..38eb2ce 100644
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
 diff --git a/src/SumatraControl.cpp b/src/SumatraControl.cpp
-index 8b7cae2..6a0d240 100644
+index 8b7cae2..887c4ed 100644
 --- a/src/SumatraControl.cpp
 +++ b/src/SumatraControl.cpp
-@@ -482,6 +482,15 @@ static TempStr MarkupAnnotsResultTemp(Str action, int x, int y, int* exitCodeOut
+@@ -482,6 +482,24 @@ static TempStr MarkupAnnotsResultTemp(Str action, int x, int y, int* exitCodeOut
              Rect screen = dm->CvtToScreen(PageNo(a), r);
              out.Append(fmt("type=%s page=%d rect=%g,%g,%g,%g screen=%d,%d,%d,%d\n", typeName, PageNo(a), r.x, r.y, r.dx,
                             r.dy, screen.x, screen.y, screen.dx, screen.dy));
@@ -1441,6 +1472,15 @@ index 8b7cae2..6a0d240 100644
 +                if (GetLinePoints(a, start, end)) {
 +                    out.Append(fmt("line styles=%d,%d points=%g,%g;%g,%g\n", startStyle, endStyle,
 +                                   start.x, start.y, end.x, end.y));
++                }
++            }
++            if (tp == AnnotationType::FreeText && str::Eq(action, StrL("callout"))) {
++                PointF tip{};
++                int style = 0;
++                if (GetFreeTextCallout(a, tip, style)) {
++                    Point target = dm->CvtToScreen(PageNo(a), tip);
++                    out.Append(fmt("callout page=%d style=%d tip=%g,%g screen=%d,%d text=%s\n",
++                                   PageNo(a), style, tip.x, tip.y, target.x, target.y, Contents(a)));
 +                }
 +            }
              // A closed polyline repeats its first vertex, so a test can tell an
@@ -1734,7 +1774,7 @@ index 5a7b9a4..fdb3b97 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..89f0c92 100644
+index 567a088..3a91652 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -57,6 +57,11 @@
@@ -1890,7 +1930,7 @@ index 567a088..89f0c92 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2798,357 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2798,359 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -1926,7 +1966,8 @@ index 567a088..89f0c92 100644
 +        auto& action = kWorkspaceActions[idx];
 +        int cmd = action.command;
 +        bool arrowActive = cmd == 0 && IsPlacingAnnotation(ownerWin) &&
-+            GetCommandBoolArg(FindCustomCommand(ownerWin->annotPlacement.cmdId), kCmdArgArrow, false);
++            (GetCommandBoolArg(FindCustomCommand(ownerWin->annotPlacement.cmdId), kCmdArgArrow, false) ||
++             GetCommandBoolArg(FindCustomCommand(ownerWin->annotPlacement.cmdId), kCmdArgCallout, false));
 +        return arrowActive || (cmd == CmdMeasure && PdfkaActiveMeasure(ownerWin) == action.measureTool) ||
 +               (IsPlacingAnnotation(ownerWin) && ownerWin->annotPlacement.cmdId == cmd) ||
 +               (cmd == CmdToggleEditPDF && ownerWin->pdfAnnotationsToolbarEnabled);
@@ -2090,9 +2131,10 @@ index 567a088..89f0c92 100644
 +        PdfkaPickMeasure(win, action.measureTool);
 +        return;
 +    }
-+    if (cmd == kWorkspaceArrowCommand) {
++    if (cmd == kWorkspaceArrowCommand || cmd == kWorkspaceCalloutCommand) {
 +        // Resolve on use: custom commands can be rebuilt when settings change.
-+        auto* arrow = CreateCommandFromDefinition(StrL("CmdCreateAnnotLine arrow"));
++        auto* arrow = CreateCommandFromDefinition(cmd == kWorkspaceArrowCommand ? StrL("CmdCreateAnnotLine arrow") :
++                StrL("CmdCreateAnnotFreeText callout"));
 +        if (!arrow) return;
 +        cmd = arrow->id;
 +    }
@@ -2248,7 +2290,7 @@ index 567a088..89f0c92 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3161,10 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3163,10 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2259,7 +2301,7 @@ index 567a088..89f0c92 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3174,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3176,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2268,7 +2310,7 @@ index 567a088..89f0c92 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3262,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3264,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2277,7 +2319,7 @@ index 567a088..89f0c92 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3278,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3280,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2300,7 +2342,7 @@ index 567a088..89f0c92 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3341,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3343,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2310,7 +2352,7 @@ index 567a088..89f0c92 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3357,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3359,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2324,7 +2366,7 @@ index 567a088..89f0c92 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3385,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3387,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2333,7 +2375,7 @@ index 567a088..89f0c92 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3421,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3423,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2357,7 +2399,7 @@ index 567a088..89f0c92 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3473,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3475,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2369,7 +2411,7 @@ index 567a088..89f0c92 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3503,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3505,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2383,7 +2425,7 @@ index 567a088..89f0c92 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3548,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3550,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2409,7 +2451,7 @@ index 567a088..89f0c92 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3576,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3578,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2437,7 +2479,7 @@ index 567a088..89f0c92 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +3734,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3736,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2449,7 +2491,7 @@ index 567a088..89f0c92 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +3774,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3776,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2519,10 +2561,10 @@ index 1d87d0b..1926cb3 100644
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..5668b6b
+index 0000000..3e2febc
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,109 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -2558,9 +2600,11 @@ index 0000000..5668b6b
 +};
 +
 +// Reserved menu action (not an upstream command). Dispatches a native Line preset.
++constexpr int kWorkspaceCalloutCommand = CmdLast + 22;
 +constexpr int kWorkspaceArrowCommand = CmdLast + 23;
 +constexpr int WorkspaceBaseCommand(int command) {
-+    return command == kWorkspaceArrowCommand ? CmdCreateAnnotLine : command;
++    return command == kWorkspaceArrowCommand ? CmdCreateAnnotLine :
++           command == kWorkspaceCalloutCommand ? CmdCreateAnnotFreeText : command;
 +}
 +
 +// The first entries also appear on the side rail in wide windows.
@@ -2576,6 +2620,7 @@ index 0000000..5668b6b
 +    {CmdFacingView, "Facing pages", "Две страницы"},
 +    {CmdToggleContinuousView, "Continuous view", "Непрерывно"},
 +    {kWorkspaceArrowCommand, "Arrow", "Стрелка"},
++    {kWorkspaceCalloutCommand, "Callout", "Выноска"},
 +    {CmdCreateAnnotCircle, "Ellipse", "Эллипс"},
 +    {CmdCreateAnnotInk, "Ink", "Карандаш"},
 +    {CmdToggleSplitView, "Split view", "Два вида"},
@@ -2727,6 +2772,23 @@ index 3cc086b..357f71b 100644
              if (vroot) {
                  PaintVirtTree(vroot, hdc, clientRc, bgCol);
                  if (rowDy) {
+diff --git a/src/libsumatrapdf.def b/src/libsumatrapdf.def
+index e14ef59..8888d7c 100644
+--- a/src/libsumatrapdf.def
++++ b/src/libsumatrapdf.def
+@@ -115,6 +115,12 @@ EXPORTS
+ 	pdf_set_annot_line_start_style
+ 
+ 	pdf_set_annot_line_end_style
++	pdf_annot_intent
++	pdf_set_annot_intent
++	pdf_annot_callout_line
++	pdf_annot_callout_style
++	pdf_set_annot_callout_style
++	pdf_set_annot_callout_point
+ 
+ 	pdf_run_page_widgets_with_usage
+ 
 diff --git a/src/ng/Settings.cpp b/src/ng/Settings.cpp
 index ddfe8a9..3504583 100644
 --- a/src/ng/Settings.cpp
@@ -2789,24 +2851,168 @@ index 877dadc..748dea1 100644
  extern const StructInfo gTabStateInfo;
  extern const StructInfo gSessionDataInfo;
 diff --git a/src/shared/AnnotPlacementCommon.cpp b/src/shared/AnnotPlacementCommon.cpp
-index 4a03d55..414c368 100644
+index 4a03d55..2cc72ff 100644
 --- a/src/shared/AnnotPlacementCommon.cpp
 +++ b/src/shared/AnnotPlacementCommon.cpp
-@@ -230,6 +230,9 @@ Str PlacementNotification(AnnotPlacementKind kind, bool circle, int cmdId) {
+@@ -135,7 +135,8 @@ AnnotPlacementKind PlacementKindFromCommand(int cmdId) {
+         case CmdCreateAnnotText:
+             return AnnotPlacementKind::Text;
+         case CmdCreateAnnotFreeText:
+-            return AnnotPlacementKind::FreeText;
++            return GetCommandBoolArg(FindCustomCommand(cmdId), kCmdArgCallout, false) ?
++                       AnnotPlacementKind::Line : AnnotPlacementKind::FreeText;
+         case CmdCreateAnnotStamp:
+             return AnnotPlacementKind::Stamp;
+         case CmdCreateAnnotCaret:
+@@ -230,6 +231,12 @@ Str PlacementNotification(AnnotPlacementKind kind, bool circle, int cmdId) {
          case AnnotPlacementKind::FreeText:
              return Tr("Place free text annotation. **Esc** to cancel.");
          case AnnotPlacementKind::Line:
++            if (GetCommandBoolArg(FindCustomCommand(cmdId), kCmdArgCallout, false)) {
++                return Tr("Place callout. Click the tip, then the text box. **Esc** to cancel.");
++            }
 +            if (GetCommandBoolArg(FindCustomCommand(cmdId), kCmdArgArrow, false)) {
 +                return Tr("Place arrow. Click the start, then the tip. **Shift** to constrain. **Esc** to cancel.");
 +            }
              return Tr("Place line annotation. **Shift** to snap to multiples of 45 degrees. **Esc** to cancel.");
          case AnnotPlacementKind::PolyLine:
              return Tr(
+@@ -359,6 +366,25 @@ static void SetInkSnapArgs(const AnnotPlacement& p, AnnotCreateArgs& args) {
+     args.borderWidth = a.inkBorderWidth;
+ }
+ 
++// A compact fixed initial box; text editing can grow it later. Clamp to the page.
++RectF CalloutPlacementBox(DisplayModel* dm, int pageNo, Point cursor) {
++    RectF page = dm->GetEngine()->PageMediabox(pageNo);
++    PointF point = dm->CvtFromScreen(cursor, pageNo);
++    float w = std::min(160.f, page.dx), h = std::min(44.f, page.dy);
++    return {std::clamp(point.x, page.x, page.Right() - w),
++            std::clamp(point.y, page.y, page.Bottom() - h), w, h};
++}
++
++PointF CalloutBoxAttachment(RectF box, PointF tip) {
++    PointF center{box.x + box.dx / 2, box.y + box.dy / 2};
++    float x = tip.x - center.x, y = tip.y - center.y;
++    if (box.Contains(tip)) return center;
++    float sx = x == 0 ? 1.f : (box.dx / 2) / fabsf(x);
++    float sy = y == 0 ? 1.f : (box.dy / 2) / fabsf(y);
++    float t = std::min(sx, sy);
++    return {center.x + x * t, center.y + y * t};
++}
++
+ bool AnnotationPlacementFillCreate(MainWindow* win, AnnotationType type, Point& pt, int& pageNo, PointF& ptOnPage,
+                                    PointF& lineEndOnPage, AnnotCreateArgs& args) {
+     if (!IsPlacingAnnotation(win)) {
+@@ -403,6 +429,21 @@ bool AnnotationPlacementFillCreate(MainWindow* win, AnnotationType type, Point&
+             return true;
+         }
+         case AnnotPlacementKind::Line:
++            if (type == AnnotationType::FreeText && GetCommandBoolArg(FindCustomCommand(p.cmdId), kCmdArgCallout, false)) {
++                pageNo = p.pageNo;
++                if (!dm->ValidPageNo(pageNo)) return false;
++                RectF box = CalloutPlacementBox(dm, pageNo, p.end);
++                if (box.IsEmpty() || box.Contains(p.start)) return false;
++                args.hasRect = true;
++                args.rect = box;
++                args.hasCallout = true;
++                args.calloutTip = p.start;
++                args.content = Tr("Callout text");
++                args.borderWidth = std::max(1, args.borderWidth);
++                ptOnPage = box.TL();
++                pt = p.end;
++                return true;
++            }
+             if (type != AnnotationType::Line) {
+                 return false;
+             }
+@@ -696,6 +737,11 @@ static bool HandleLineClick(MainWindow* win, Point pt, bool isShift) {
+         return true;
+     }
+     p.end = isShift ? SnapLineEndpoint(dm->CvtToScreen(pageNo, p.start), pt) : pt;
++    if (GetCommandBoolArg(FindCustomCommand(p.cmdId), kCmdArgCallout, false) &&
++        CalloutPlacementBox(dm, pageNo, p.end).Contains(p.start)) {
++        ScheduleRepaint(win, 0);
++        return true;
++    }
+     CommitPlacementCommand(win, pt);
+     return true;
+ }
+diff --git a/src/shared/AnnotPlacementCommon.h b/src/shared/AnnotPlacementCommon.h
+index 75c2c33..bf0b084 100644
+--- a/src/shared/AnnotPlacementCommon.h
++++ b/src/shared/AnnotPlacementCommon.h
+@@ -50,6 +50,9 @@ constexpr float kFreeTextLineHeight = 1.2f;
+ // {12,12,12+16,12+16}.
+ constexpr float kStampAnnotDefaultDx = 190.f;
+ 
++RectF CalloutPlacementBox(DisplayModel*, int pageNo, Point cursor);
++PointF CalloutBoxAttachment(RectF box, PointF tip);
++
+ bool AppendInkPoint(MainWindow* win, DisplayModel* dm, Point pt);
+ 
+ // Hold the pen this still for this long at the end of an ink stroke and it
 diff --git a/src/shared/Annotation.cpp b/src/shared/Annotation.cpp
-index d53c7ef..f45c5d1 100644
+index d53c7ef..272dc67 100644
 --- a/src/shared/Annotation.cpp
 +++ b/src/shared/Annotation.cpp
-@@ -2173,6 +2173,10 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
+@@ -315,10 +315,44 @@ RectF GetBounds(Annotation* annot) {
+     return annot->bounds;
+ }
+ 
++bool GetFreeTextCallout(Annotation* annot, PointF& tip, int& style) {
++    if (!AnnotationIsLive(annot) || annot->type != AnnotationType::FreeText) return false;
++    AnnotAccess access(annot);
++    fz_point line[3]{};
++    int n = 0;
++    fz_try(access.ctx) {
++        if (pdf_annot_intent(access.ctx, access.annot) == PDF_ANNOT_IT_FREETEXT_CALLOUT) {
++            pdf_annot_callout_line(access.ctx, access.annot, line, &n);
++            style = (int)pdf_annot_callout_style(access.ctx, access.annot);
++        }
++    }
++    fz_catch(access.ctx) {
++        fz_report_error(access.ctx);
++        n = 0;
++    }
++    if (n < 2) return false;
++    tip = {line[0].x, line[0].y};
++    return true;
++}
++
+ RectF GetRect(Annotation* annot) {
+     if (!annot) {
+         return {};
+     }
++    PointF tip{};
++    int style = 0;
++    if (GetFreeTextCallout(annot, tip, style)) {
++        AnnotAccess access(annot);
++        fz_rect box{};
++        fz_try(access.ctx) {
++            box = pdf_annot_rect(access.ctx, access.annot);
++        }
++        fz_catch(access.ctx) {
++            fz_report_error(access.ctx);
++            return annot->bounds;
++        }
++        return ToRectF(box);
++    }
+     return annot->bounds;
+ }
+ 
+@@ -402,6 +436,11 @@ void SetRect(Annotation* annot, RectF r) {
+                 if (nStrokes > 0) {
+                     pdf_set_annot_ink_list(ctx, a, nStrokes, strokeCounts.els, pts.els);
+                 }
++            } else if (annot->type == AnnotationType::FreeText &&
++                       pdf_annot_intent(ctx, a) == PDF_ANNOT_IT_FREETEXT_CALLOUT) {
++                // /Rect exposed to the editor is the design box. MuPDF recomputes the
++                // attachment after a move/resize, leaving the tip anchored.
++                pdf_set_annot_rect(ctx, a, ToFzRect(r));
+             } else if (r.dx == annot->bounds.dx && r.dy == annot->bounds.dy) {
+                 // a move: shift /Rect itself. The bounds can be bigger than
+                 // /Rect (a border), so setting them as /Rect grew the
+@@ -2173,6 +2212,10 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
                      fz_point b = args->hasLineEnd ? fz_point{args->lineEnd.x, args->lineEnd.y}
                                                    : fz_point{pos.x + 100, pos.y + 50};
                      pdf_set_annot_line(ctx, annot, a, b);
@@ -2817,39 +3023,106 @@ index d53c7ef..f45c5d1 100644
                  } break;
                  case AnnotationType::Polygon:
                  case AnnotationType::PolyLine: {
+@@ -2277,6 +2320,11 @@ Annotation* EngineMupdfCreateAnnotation(EngineBase* engine, int pageNo, PointF p
+                 pdf_set_annot_border_width(ctx, annot, (float)args->borderWidth);
+             }
+             if (typ == AnnotationType::FreeText) {
++                if (args->hasCallout && args->hasRect) {
++                    pdf_set_annot_intent(ctx, annot, PDF_ANNOT_IT_FREETEXT_CALLOUT);
++                    pdf_set_annot_callout_style(ctx, annot, (pdf_line_ending)args->calloutStyle);
++                    pdf_set_annot_callout_point(ctx, annot, {args->calloutTip.x, args->calloutTip.y});
++                }
+                 // left is MuPDF's default; leave /Q out of the file for it
+                 if (args->quadding > kQuaddingLeft) {
+                     pdf_set_annot_quadding(ctx, annot, args->quadding);
+@@ -2403,6 +2451,9 @@ struct AnnotationClipboard {
+     int lineStartStyle = 0;
+     int lineEndStyle = 0;
+     bool hasLine = false;
++    bool hasCallout = false;
++    PointF calloutTip{};
++    int calloutStyle = 5;
+     PointF lineStart{};
+     PointF lineEnd{};
+     Vec<PointF> vertices;
+@@ -2441,6 +2492,9 @@ void FreeAnnotationClipboard() {
+     gAnnotClipboard.lineStartStyle = 0;
+     gAnnotClipboard.lineEndStyle = 0;
+     gAnnotClipboard.hasLine = false;
++    gAnnotClipboard.hasCallout = false;
++    gAnnotClipboard.calloutTip = {};
++    gAnnotClipboard.calloutStyle = 5;
+     gAnnotClipboard.lineStart = {};
+     gAnnotClipboard.lineEnd = {};
+     VecReset(gAnnotClipboard.vertices);
+@@ -2635,6 +2689,7 @@ bool CopyAnnotation(Annotation* annot) {
+         gAnnotClipboard.borderWidth = BorderWidth(annot);
+     }
+     if (annot->type == AnnotationType::FreeText) {
++        gAnnotClipboard.hasCallout = GetFreeTextCallout(annot, gAnnotClipboard.calloutTip, gAnnotClipboard.calloutStyle);
+         gAnnotClipboard.quadding = Quadding(annot);
+         gAnnotClipboard.textSize = DefaultAppearanceTextSize(annot);
+         gAnnotClipboard.fontFamily = str::Dup(FreeTextFontFamily(annot));
+@@ -2695,6 +2750,13 @@ Annotation* PasteCopiedAnnotation(EngineBase* engine, int pageNo, PointF topLeft
+     AnnotCreateArgs args{clip.type};
+     args.content = clip.contents;
+     if (clip.type == AnnotationType::FreeText) {
++        if (clip.hasCallout) {
++            args.hasCallout = true;
++            args.hasRect = true;
++            args.rect = newRect;
++            args.calloutTip = {clip.calloutTip.x + dx, clip.calloutTip.y + dy};
++            args.calloutStyle = clip.calloutStyle;
++        }
+         if (clip.hasTextColor) {
+             args.col.parsedOk = true;
+             args.col.pdfCol = clip.textColor;
 diff --git a/src/shared/Annotation.h b/src/shared/Annotation.h
-index 8c3fb18..fc33d42 100644
+index 8c3fb18..a5dce43 100644
 --- a/src/shared/Annotation.h
 +++ b/src/shared/Annotation.h
-@@ -120,6 +120,7 @@ struct AnnotCreateArgs {
+@@ -120,6 +120,10 @@ struct AnnotCreateArgs {
      Str content;
      Pixmap* stampImage = nullptr;
      bool hasLineEnd = false;
 +    bool arrowEnd = false; // standard PDF line ending, not a flattened drawing
++    bool hasCallout = false;
++    PointF calloutTip;
++    int calloutStyle = 5; // ClosedArrow
      PointF lineEnd;
      const Vec<PointF>* polyLinePoints = nullptr;
      bool hasRect = false;
+@@ -133,6 +137,7 @@ int PageNo(Annotation*);
+ EngineBase* AnnotationEngine(Annotation*);
+ RectF GetBounds(Annotation*);
+ RectF GetRect(Annotation*);
++bool GetFreeTextCallout(Annotation*, PointF& tip, int& style);
+ void SetRect(Annotation*, RectF);
+ void SetQuadPointsAsRect(Annotation*, const Vec<RectF>&);
+ Vec<RectF> GetQuadPointsAsRect(Annotation*);
 diff --git a/src/shared/Commands.cpp b/src/shared/Commands.cpp
-index f5011b8..d156eac 100644
+index f5011b8..1b188fc 100644
 --- a/src/shared/Commands.cpp
 +++ b/src/shared/Commands.cpp
-@@ -566,6 +566,7 @@ static const ArgSpec argSpecs[] = {
+@@ -566,6 +566,8 @@ static const ArgSpec argSpecs[] = {
      {CmdCreateAnnotText, kCmdArgInteriorColor, CommandArg::Type::Color},
      {CmdCreateAnnotText, kCmdArgFocusEdit, CommandArg::Type::Bool},
      {CmdCreateAnnotText, kCmdArgFocusList, CommandArg::Type::Bool},
 +    {CmdCreateAnnotText, kCmdArgArrow, CommandArg::Type::Bool},
++    {CmdCreateAnnotText, kCmdArgCallout, CommandArg::Type::Bool},
  
      // and CmdScrollDown, CmdScrollLeft, CmdScrollRight, CmdGoToNextPage, CmdGoToPrevPage
      {CmdScrollUp, kCmdArgN, CommandArg::Type::Int}, // default
 diff --git a/src/shared/Commands.h b/src/shared/Commands.h
-index 177909e..e3ca72f 100644
+index 177909e..4ac3def 100644
 --- a/src/shared/Commands.h
 +++ b/src/shared/Commands.h
-@@ -655,6 +655,7 @@ void GetCommandsWithOrigId(Vec<CustomCommand*>& commands, int origId);
+@@ -655,6 +655,8 @@ void GetCommandsWithOrigId(Vec<CustomCommand*>& commands, int origId);
  #define kCmdArgSelectToolbar StrL("selecttoolbar")
  #define kCmdArgFocusEdit StrL("focusedit")
  #define kCmdArgFocusList StrL("focuslist")
 +#define kCmdArgArrow StrL("arrow")
++#define kCmdArgCallout StrL("callout")
  // optional bool to force a state on a toggle command instead of flipping it (#5067)
  #define kCmdArgState StrL("state")
  #define kCmdArgName StrL("name")
