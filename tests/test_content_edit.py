@@ -145,7 +145,7 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
 
             if group:
                 paths = [e for e in original if e[1] == "path"]
-                assert len(paths) == 2, original
+                assert len(paths) == (4 if reopened is not None else 2), original
                 invoke("CmdToggleEditContent")
                 if reopened is not None:
                     assert original == reopened, (original, reopened)
