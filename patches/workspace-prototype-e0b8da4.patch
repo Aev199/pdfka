@@ -1981,7 +1981,7 @@ index 567a088..f0fde4c 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2803,656 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2803,668 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -2222,6 +2222,18 @@ index 567a088..f0fde4c 100644
 +    bool showFormat = tb->selectionKindPdfka != 0 && IsContentEditOn(win);
 +    if (tb->formatTab) setVisibility(tb->formatTab, showFormat ? Visibility::Visible : Visibility::Collapse);
 +    bool sizing = showFormat && tb->formatActive && tb->selectionKindPdfka == 1 && tb->selectionSizePdfka > 0;
++    // The virtual host paints registered children even when their layout is collapsed.
++    if (len(tb->workspaceGroupLabels) == WorkspaceGroupCount + 2) {
++        setVisibility(tb->workspaceGroupLabels[0], sizing ? Visibility::Visible : Visibility::Collapse);
++        setVisibility(tb->workspaceGroupLabels[1], showFormat && tb->formatActive ? Visibility::Visible : Visibility::Collapse);
++        for (int i = 0; i < WorkspaceGroupCount; ++i) {
++            setVisibility(tb->workspaceGroupLabels[i + 2], kWorkspaceGroups[i].tab == tb->workspaceTab ?
++                          Visibility::Visible : Visibility::Collapse);
++        }
++    }
++    for (auto* b : tb->rotateButtons) {
++        if (b) setVisibility(b, showFormat && tb->formatActive ? Visibility::Visible : Visibility::Collapse);
++    }
 +    if (tb->sizeGroup) setVisibility(tb->sizeGroup, sizing ? Visibility::Visible : Visibility::Collapse);
 +    if (tb->rotateGroup) setVisibility(tb->rotateGroup, showFormat && tb->formatActive ? Visibility::Visible : Visibility::Collapse);
 +    for (auto* b : tb->pdfkaSizeButtons) {
@@ -2638,7 +2650,7 @@ index 567a088..f0fde4c 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3465,17 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3477,17 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2656,7 +2668,7 @@ index 567a088..f0fde4c 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3485,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3497,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2665,7 +2677,7 @@ index 567a088..f0fde4c 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3573,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3585,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2674,7 +2686,7 @@ index 567a088..f0fde4c 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3589,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3601,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2697,7 +2709,7 @@ index 567a088..f0fde4c 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3652,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3664,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2707,7 +2719,7 @@ index 567a088..f0fde4c 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3668,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3680,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2721,7 +2733,7 @@ index 567a088..f0fde4c 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3696,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3708,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2730,7 +2742,7 @@ index 567a088..f0fde4c 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3732,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3744,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2754,7 +2766,7 @@ index 567a088..f0fde4c 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3784,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3796,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2766,7 +2778,7 @@ index 567a088..f0fde4c 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3814,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3826,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2780,7 +2792,7 @@ index 567a088..f0fde4c 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3859,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3871,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2803,7 +2815,7 @@ index 567a088..f0fde4c 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3884,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3896,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2831,7 +2843,7 @@ index 567a088..f0fde4c 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +4042,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +4054,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2843,7 +2855,7 @@ index 567a088..f0fde4c 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +4082,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +4094,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
