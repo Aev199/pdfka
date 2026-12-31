@@ -1,5 +1,6 @@
 """Windows smoke test for PDFka's native page-content mode and round-trip."""
 import os
+import shutil
 import re
 import subprocess
 import tempfile
@@ -296,6 +297,18 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
             if reopened is not None:
                 assert original == reopened, (original, reopened)
                 capture(h, "plan-reopened" if plan else "content-reopened")
+                if not plan:
+                    assert "OK match=Проверено" in request(pipe, 18, ["Проверено", "проверено"])
+                    if os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted":
+                        # Use the isolated Windows runner's clipboard only.
+                        invoke("CmdSelectAll")
+                        invoke("CmdCopySelection")
+                        copied = subprocess.check_output(
+                            ["powershell", "-NoProfile", "-Command",
+                             "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"],
+                            timeout=15).decode("utf-8-sig").replace("\u00a0", " ")
+                        assert NEW in copied and "Keep this line" in copied and "Original text" not in copied
+                        print("PASS: search and Windows clipboard after reopen")
                 return
 
             if plan:
@@ -327,6 +340,9 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
             idle()
             assert "editing=0" in ce("state"), ce("state")
             changed = items()
+            dump = request(pipe,74,["ribbon",0,0])
+            assert int(re.search(r"textNotice=(\d+)",dump)[1]) & 1, dump
+            capture(h, "content-font-substitution")
             # MuPDF may extract a visible inter-word space in a fallback font
             # as U+00A0. Check exact wording, preserve the raw extracted text
             # for undo/redo and reopen comparisons below.
@@ -490,6 +506,186 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
             proc.kill()
         proc.wait(timeout=5)
 
+class GUIThreadInfo(C.Structure):
+    _fields_ = [("cbSize", W.DWORD), ("flags", W.DWORD)] + [
+        (name, W.HWND) for name in ("hwndActive", "hwndFocus", "hwndCapture",
+                                    "hwndMenuOwner", "hwndMoveSize", "hwndCaret")
+    ] + [("rcCaret", W.RECT)]
+
+
+def check_edit_tab_switch(u, first, second, profile):
+    profile.mkdir()
+    name = "pdfka-content-tabs-" + uuid.uuid4().hex
+    proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
+                             "-dbg-control", name, "-view", "single page", "-zoom", "fitpage",
+                             str(first), str(second)],
+                            env=dict(os.environ, SUMATRA_WORKSPACE_PROTOTYPE="1"))
+    timer = threading.Timer(90, proc.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        with connect(proc, name) as pipe:
+            def idle():
+                request(pipe, IDLE)
+
+            def invoke(cmd):
+                request(pipe, 87, [cmd])
+                time.sleep(.35)
+                idle()
+
+            def ce(*args):
+                return request(pipe, 203, [str(a) for a in args])
+
+            def contents():
+                return ce("list", 1)
+
+            def current():
+                return request(pipe, 88)
+
+            def wait_until(check):
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    if check():
+                        return
+                    time.sleep(.05)
+                raise AssertionError("Timed out waiting for viewer state")
+
+            idle()
+            h = frame(u, proc)
+            u.SendMessageW(h, 0x112, 0xF030, 0)
+            idle()
+            # The Home tab, if present, precedes both command-line documents.
+            tabs = request(pipe, 164, [-1])
+            count = int(re.search(r"count=(\d+)", tabs)[1])
+            assert count in (2, 3), tabs
+            request(pipe, 164, [count - 2])
+            idle()
+            wait_until(lambda: first.name.lower() in current().lower())
+            original = contents()
+            line, = [int(m[1]) for m in (LINE.fullmatch(s) for s in original.splitlines()[1:])
+                     if m and m[6] == "Original text"]
+            invoke("CmdToggleEditContent")
+            wait_until(lambda: "on=1" in ce("state"))
+            canvas = u.FindWindowExW(h, None, "SUMATRA_PDF_CANVAS", None)
+            assert canvas
+
+            def start_edit():
+                assert ce("select", 1, line).startswith("OK")
+                idle()
+                x,y,w,height = map(int, ce("selrect").split()[1:])
+                x += w//2
+                y += height//2
+                rc = W.RECT()
+                assert u.GetWindowRect(canvas, C.byref(rc))
+                u.SetCursorPos(rc.left+x,rc.top+y)
+                lp = (y<<16)|x
+                for msg,wp in [(0x200,0),(0x201,1),(0x202,0),(0x203,1),(0x202,0)]:
+                    u.SendMessageW(canvas,msg,wp,lp)
+                idle()
+                assert "editing=1" in ce("state")
+                edit = find_editor(u, canvas, "Original text")
+                assert edit
+                return edit
+
+            def focus():
+                tid = u.GetWindowThreadProcessId(h, None)
+                info = GUIThreadInfo()
+                info.cbSize = C.sizeof(info)
+                u.GetGUIThreadInfo.argtypes = [W.DWORD, C.POINTER(GUIThreadInfo)]
+                assert u.GetGUIThreadInfo(tid, C.byref(info))
+                return info.hwndFocus
+
+            edit = start_edit()
+            assert focus() == edit, focus()
+            value = C.create_unicode_buffer("Discard this")
+            u.SendMessageW(edit, 0x000C, 0, C.addressof(value))
+            u.SendMessageW(edit, 0x0100, 27, 0)
+            idle()
+            assert "editing=0" in ce("state")
+            assert focus() in (h, canvas), focus()
+            assert contents() == original
+
+            edit = start_edit()
+            value = C.create_unicode_buffer("Committed on tab switch")
+            u.SendMessageW(edit, 0x000C, 0, C.addressof(value))
+            invoke("CmdNextTab")
+            wait_until(lambda: second.name.lower() in current().lower())
+            assert second.name.lower() in current().lower(), current()
+            assert "editing=1" not in ce("state")
+            idle()
+            other = contents()
+            assert "Committed on tab switch" not in other
+            assert "Original text" in other
+            invoke("CmdPrevTab")
+            wait_until(lambda: first.name.lower() in current().lower())
+            assert first.name.lower() in current().lower(), current()
+            idle()
+            changed = contents()
+            assert "Committed on tab switch" in changed and "Original text" not in changed, changed
+            invoke("CmdUndo")
+            wait_until(lambda: contents() == original)
+            assert contents() == original
+
+            # If the save prompt cannot open, the tab must retain its edited line.
+            invoke("CmdToggleEditContent")
+            wait_until(lambda: "on=1" in ce("state"))
+            edit = start_edit()
+            value = C.create_unicode_buffer("Pending at close")
+            assert u.SendMessageW(edit, 0x000C, 0, C.addressof(value))
+            request(pipe, 177)  # TestFailSavePrompt
+            invoke("CmdClose")
+            wait_until(lambda: "Pending at close" in contents())
+            assert first.name.lower() in current().lower(), current()
+            assert "modified=1" in request(pipe, 74)
+            assert "editing=0" in ce("state")
+            print("PASS: Esc, focus, tab switch, undo and unsaved close")
+    finally:
+        timer.cancel()
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+
+
+def upstream_release_tests(root):
+    """Exercise the pinned source's standalone tests against the same Release build."""
+    source = Path(__file__).resolve().parents[1] / "upstream"
+    tests = source / "tests"
+    # The upstream close-tab test terminates other instances by name. Run it
+    # only on an isolated GitHub-hosted Windows worker.
+    if os.environ.get("GITHUB_ACTIONS") != "true" or os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
+        return
+    for name in ("switch-tab-during-content-edit", "close-tab-during-content-edit", "edit-content"):
+        folder = root / name
+        folder.mkdir()
+        for file in ("SumatraPDF.exe", "libsumatrapdf.dll"):
+            shutil.copy2(EXE.parent / file, folder / file)
+        env = dict(os.environ, SUMATRA_TEST_EXE=str(folder / "SumatraPDF.exe"),
+                   SUMATRA_WORKSPACE_PROTOTYPE="0" if name == "edit-content" else "1")
+        script = tests / (name + ".ts")
+        adapted = None
+        if name == "edit-content":
+            # -extract-text is debug-only. Get the reopened page text from
+            # the native engine via the Release control channel instead.
+            text = script.read_text(encoding="utf-8")
+            call = "const txt = extractPageText(saved, 1);"
+            assert text.count(call) == 1
+            text = text.replace(call, """const txt = await withApp(saved, async ({client}) => {
+                const [code,raw] = await client.request(ControlCommand.TestMarkupAnnots, []);
+                if (code !== 0) throw new Error("Page text unavailable");
+                return String(raw).split("page1text=")[1]?.split("\\n")[0] ?? "";
+            });""")
+            adapted = tests / ("pdfka-release-" + uuid.uuid4().hex + ".ts")
+            adapted.write_text(text, encoding="utf-8")
+            script = adapted
+        try:
+            print("Running upstream", name, flush=True)
+            expression = f'import {{testit}} from "./tests/{script.name}"; await testit(); process.exit(0)'
+            subprocess.run(["bun", "-e", expression], cwd=source, env=env, check=True, timeout=240)
+        finally:
+            if adapted:
+                adapted.unlink(missing_ok=True)
+
+
 if __name__ == "__main__":
     SHOTS.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="pdfka-content-") as directory:
@@ -497,6 +693,8 @@ if __name__ == "__main__":
         pdf = root/"content.pdf"
         fixture(pdf)
         u = api()
+        other_pdf = root/"other.pdf"
+        fixture(other_pdf)
         result = run(u,pdf,root/"first")
         run(u,pdf,root/"second",result)
         grouped = root/"group.pdf"
@@ -516,5 +714,9 @@ if __name__ == "__main__":
         drawing = root/"Site-plan.pdf"
         expected = run(u,drawing,root/"plan-first",plan=True)
         run(u,drawing,root/"plan-second",expected,plan=True)
+        tab_pdf = root / "tab-edit.pdf"
+        fixture(tab_pdf)
+        check_edit_tab_switch(u,tab_pdf,other_pdf,root/"tabs")
+        upstream_release_tests(root)
     print("PASS: rotated site plan label, marker, neighbors and reopen")
     print("PASS: native text retype, Cyrillic, vector move/scale/nudge/delete, undo/redo and saved PDF round-trip")

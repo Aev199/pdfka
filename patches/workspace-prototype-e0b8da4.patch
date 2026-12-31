@@ -213,7 +213,7 @@ index e37f11b..60a9844 100644
  
          case WM_SETCURSOR:
 diff --git a/src/ContentEdit.cpp b/src/ContentEdit.cpp
-index f362e59..7badb76 100644
+index f362e59..0e2deca 100644
 --- a/src/ContentEdit.cpp
 +++ b/src/ContentEdit.cpp
 @@ -51,6 +51,13 @@ void PaintContentEditOverlay(MainWindow* win, HDC hdc) {
@@ -230,6 +230,33 @@ index f362e59..7badb76 100644
          DrawOutline(g, p.sel, accent, 1.5f, p.dragging);
      }
      if (p.showHandles) {
+@@ -153,7 +160,7 @@ static Rect EditBoxRect(MainWindow* win, Rect rc, int fontPx) {
+ }
+
+ static void PlaceTextEdit(MainWindow* win) {
+-    if (!gEditHwnd) {
++    if (!gEditHwnd || gEditWin != win) {
+         return;
+     }
+     Rect rc;
+@@ -199,8 +206,16 @@ bool ContentEditAppStartTextEdit(MainWindow* win, Rect rc, Str text, int fontPx)
+     return true;
+ }
+
++// Called before changing the active controller or checking the dirty flag.
++// A keyboard command may arrive before the field gets WM_KILLFOCUS.
++bool CommitContentTextEdit(MainWindow* win) {
++    if (!ContentEditIsEditing(win)) return true;
++    if (gEditWin != win || !gEditHwnd) return false;
++    return ContentEditFinishTextEdit(win, true, str::DupTemp(HwndGetTextTemp(gEditHwnd)), false);
++}
++
+ void ContentEditAppEndTextEdit(MainWindow* win, bool refocusFrame) {
+-    if (!gEditHwnd) {
++    if (!gEditHwnd || gEditWin != win) {
+         return;
+     }
+     HWND h = gEditHwnd;
 diff --git a/src/HomePage.cpp b/src/HomePage.cpp
 index 9f01407..5a1ecb5 100644
 --- a/src/HomePage.cpp
@@ -1538,7 +1565,7 @@ index 8b7cae2..46bd778 100644
              // open path from one closed with Ctrl+click (issue #6119). On its
              // own line: readers of the one above anchor at its end.
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..22a6a37 100644
+index 5a7b9a4..51256c1 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
 @@ -1685,6 +1685,7 @@ void ControllerCallbackHandler::PageNoChanged(DocController* ctrl, int pageNo) {
@@ -1586,7 +1613,47 @@ index 5a7b9a4..22a6a37 100644
      if (win->pageThumbs && win->pageThumbs->active) {
          win->pageThumbs->RefreshPage(pageNo);
      }
-@@ -7541,7 +7548,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -5513,6 +5520,7 @@ bool SaveAnnotationsToExistingFile(WindowTab* tab) {
+             return false;
+         }
+     }
++    if (!CommitContentTextEdit(win)) return false;
+     engine->AddRef();
+     AutoCall releaseEngine(SafeEngineRelease<EngineBase>, &engine);
+     Str path = engine->FilePath();
+@@ -5600,6 +5608,7 @@ bool SaveAnnotationsToMaybeNewPdfFile(WindowTab* tab) {
+             return false;
+         }
+     }
++    if (!CommitContentTextEdit(win)) return false;
+     EngineBase* engineBeforeDialog = engine;
+     engineBeforeDialog->AddRef();
+     AutoCall releaseEngine(SafeEngineRelease<EngineBase>, &engineBeforeDialog);
+@@ -5776,6 +5785,7 @@ bool MaybeSaveAnnotations(WindowTab* tab) {
+     if (!tab) {
+         return true;
+     }
++    if (tab->win && IsCurrentTab(tab->win, tab) && !CommitContentTextEdit(tab->win)) return false;
+     // text typed into a free text box is not in the document until committed;
+     // teardown would commit it only after this prompt, into a closing engine
+     if (tab->win && IsEditingFreeTextInPlace(tab->win)) {
+@@ -5903,6 +5913,7 @@ void CloseTab(WindowTab* tab, bool quitIfLast) {
+     if (!TabStillInWindow(win, tab)) {
+         return;
+     }
++    if (IsCurrentTab(win, tab) && !CommitContentTextEdit(win)) return;
+     // Dismiss find UI when closing the active tab so floating results from that
+     // document cannot be clicked after a different tab is shown (issue #5807).
+     // Same for the floating selection/highlight toolbar: it holds a tab*
+@@ -6068,6 +6079,7 @@ void CloseWindow(MainWindow* win, bool quitIfLast, bool forceClose) {
+     }
+     logf("CloseWindow: win: 0x%p, hwndFrame: 0x%x, quitIfLast: %d, forceClose: %d\n", win, win->hwndFrame,
+          (int)quitIfLast, (int)forceClose);
++    if (!forceClose && !CommitContentTextEdit(win)) return;
+     // Undo live layout previews before saving the closed window or session.
+     CloseConfigureView(win);
+     win->isBeingClosed = true;
+@@ -7541,7 +7553,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      curState.tabsInTitlebar = win->tabsInTitlebar;
      curState.tabsVisible = win->tabsVisible;
      curState.tabColumnDx = UseVerticalTabs() ? DpiScale(VerticalTabsWidth()) : 0;
@@ -1598,7 +1665,7 @@ index 5a7b9a4..22a6a37 100644
      curState.isToolbarOverlay = win->isToolbarOverlay;
      curState.sidebarTopVisible = win->uiState.sidebarTopVisible;
      curState.sidebarMiddleVisible = win->uiState.sidebarMiddleVisible;
-@@ -7695,8 +7705,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7695,8 +7710,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      bool showColumn = vertical && win->tabsVisible && !win->IsFullScreenOrPresentation();
      bool showTabsBar = !vertical && !win->IsFullScreenOrPresentation() && !win->tabsInTitlebar && win->tabsVisible;
      bool showMenuRebar = showingMenuBar && (!win->tabsInTitlebar || win->IsFullScreen());
@@ -1611,7 +1678,7 @@ index 5a7b9a4..22a6a37 100644
  
      int tabHeight = GetTabbarHeight(win->hwndFrame);
      if (win->tabsCtrl) {
-@@ -7738,11 +7750,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7738,11 +7755,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      win->tabColumnSlot->dx = columnDx;
      int bodyDx = rc.dx - (showColumn ? columnDx + kSplitterDx : 0);
      SetVis(win->menuSlot, showMenuRebar);
@@ -1625,7 +1692,7 @@ index 5a7b9a4..22a6a37 100644
      win->toolbarBottomSlot->dy = rebarDy;
      bool showSigBar = !favAsTab && SigBarWanted(win);
      HWND hwndSigBar = showSigBar ? SigBarEnsure(win) : nullptr;
-@@ -7760,6 +7772,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7760,6 +7777,11 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->pageInfoBarSlot, infoBarRow);
      win->pageInfoBarSlot->dy = infoBarDy;
  
@@ -1637,7 +1704,7 @@ index 5a7b9a4..22a6a37 100644
      int sidebarDxApplied = 0;
      if (sidebarVisible) {
          if (sidebarDx > 0) {
-@@ -7782,9 +7799,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7782,9 +7804,6 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          if (!showColumn || win->sidebarDx <= sidebarDxApplied) win->sidebarDx = sidebarDxApplied;
      }
  
@@ -1647,7 +1714,7 @@ index 5a7b9a4..22a6a37 100644
      // the bottom panel takes what the top and middle ones leave
      int nPanels = middleVisible ? 3 : 2;
      int tocDy = 0;
-@@ -7828,6 +7842,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7828,6 +7847,14 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      SetVis(win->sidebarSplitter, laySidebar);
      SetVis(win->aiChatSplitter, aiChatVisible);
      SetVis(win->aiChatSlot, aiChatVisible);
@@ -1662,7 +1729,7 @@ index 5a7b9a4..22a6a37 100644
  
      win->sidebarTopSlot->dx = sidebarDxApplied;
      win->sidebarTopSlot->dy = tocDy;
-@@ -7850,7 +7872,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7850,7 +7877,8 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
               updateToolbars && showCaption && !capTwoRow && !vertical);
      BindSlot(win->capTabsRow2, win->tabsCtrl ? win->tabsCtrl->hwnd : nullptr, &dh,
               updateToolbars && capTwoRow && capHasFileTabs);
@@ -1672,7 +1739,7 @@ index 5a7b9a4..22a6a37 100644
      BindSlot(win->toolbarBottomSlot, win->hwndToolbar, &dh, updateToolbars && showToolbar && toolbarBottom);
      BindSlot(win->sigBarSlot, hwndSigBar, &dh, showSigBar);
      BindSlot(win->pageInfoBarSlot, hwndInfoBar, &dh, infoBarRow);
-@@ -7865,6 +7888,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7865,6 +7893,10 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      BindSlot(win->favoritesTabSlot, win->favoritesTabPanel->hwnd, &dh, favAsTab);
      bool splitChanged = curState.splitVisible || (win->hwndSplit && HwndIsVisible(win->hwndSplit));
      BindSlot(win->canvasSlot, win->hwndCanvas, &dh, !discardCanvasBits && !splitChanged);
@@ -1683,7 +1750,7 @@ index 5a7b9a4..22a6a37 100644
      BindSlot(win->aiChatSlot, win->hwndAiChatBox, &dh, aiChatVisible);
  
      win->chromeLayout->Layout(Tight({rc.dx, rc.dy}));
-@@ -7877,7 +7904,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7877,7 +7909,7 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
          win->tabColumnSlot,     win->tabsSlot,          win->menuSlot,          win->toolbarTopSlot,
          win->toolbarBottomSlot, win->capMenuSlot,       win->capTabsRow1,       win->capTabsRow2,
          win->sidebarTopSlot,    win->sidebarMiddleSlot, win->sidebarBottomSlot, win->favoritesTabSlot,
@@ -1692,7 +1759,7 @@ index 5a7b9a4..22a6a37 100644
      for (HwndSlot* s : chromeSlots) {
          ClearSlotDefer(s);
      }
-@@ -7893,10 +7920,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
+@@ -7893,10 +7925,13 @@ static bool RelayoutFrame(MainWindow* win, bool updateToolbars, int sidebarDx) {
      // separately (see PositionOverlayToolbar below); don't touch its visibility
      // here so a relayout doesn't flash it on/off
      if (updateToolbars && !win->isToolbarOverlay) {
@@ -1707,7 +1774,7 @@ index 5a7b9a4..22a6a37 100644
      SigBarSetVisible(win, showSigBar);
      if (showSigBar) {
          SigBarUpdate(win);
-@@ -8109,6 +8139,7 @@ static void FrameUpdateUi(MainWindow* win) {
+@@ -8109,6 +8144,7 @@ static void FrameUpdateUi(MainWindow* win) {
      }
      if (ui.toolbarDirty) {
          ui.toolbarDirty = false;
@@ -1715,7 +1782,7 @@ index 5a7b9a4..22a6a37 100644
          if (win->hwndToolbar) {
              RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
          }
-@@ -13485,6 +13516,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
+@@ -13485,6 +13521,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
              break;
  
          case CmdToggleEditContent:
@@ -1723,7 +1790,7 @@ index 5a7b9a4..22a6a37 100644
              ToggleContentEdit(win);
              break;
  
-@@ -14013,6 +14045,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+@@ -14013,6 +14050,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
      gfx.FillPath(&br, &path);
  }
  
@@ -1742,7 +1809,7 @@ index 5a7b9a4..22a6a37 100644
  static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      int button = bi->id;
      if (!bi->visible) {
-@@ -14036,7 +14080,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14036,7 +14085,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
  
      if (isSysButton) {
@@ -1751,7 +1818,7 @@ index 5a7b9a4..22a6a37 100644
          SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
          gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
-@@ -14077,7 +14121,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14077,7 +14126,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          } else if (isClose && (isHot || isPushed)) {
              iconCol = kColWhite;
          } else {
@@ -1760,7 +1827,7 @@ index 5a7b9a4..22a6a37 100644
          }
  
          // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
-@@ -14096,7 +14140,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14096,7 +14145,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          int iconPx = DpiScale(kCaptionGlyphDip);
          DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
      } else if (button == CB_MENU) {
@@ -1769,7 +1836,7 @@ index 5a7b9a4..22a6a37 100644
          gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
          if (win->isMenuOpen) {
-@@ -14110,14 +14154,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14110,14 +14159,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          }
  
          if (buttonRGB != 1) {
@@ -1787,7 +1854,7 @@ index 5a7b9a4..22a6a37 100644
          u8 r, g, b;
          UnpackColor(c, r, g, b);
          float width = floorf((float)rc.dy / 8.0f);
-@@ -14127,7 +14171,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14127,7 +14176,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
              gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
          }
      } else if (button == CB_SYSTEM_MENU) {
@@ -1796,7 +1863,7 @@ index 5a7b9a4..22a6a37 100644
          gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
          int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
          int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
-@@ -14287,7 +14331,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14287,7 +14336,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  SetLayout(memDC, 0);
              }
              {
@@ -1805,7 +1872,7 @@ index 5a7b9a4..22a6a37 100644
                  RECT rcFill = ToRECT(captionArea);
                  HdcFillRect(memDC, ToRect(rcFill), brCap);
                  DeleteObject(brCap);
-@@ -14304,7 +14348,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14304,7 +14353,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  title.dx -= 2 * pad;
                  if (!title.IsEmpty()) {
                      SetBkMode(memDC, TRANSPARENT);
@@ -1814,7 +1881,7 @@ index 5a7b9a4..22a6a37 100644
                      uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                      if (isRtl) {
                          flags |= DT_RIGHT | DT_RTLREADING;
-@@ -14730,7 +14774,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14730,7 +14779,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
          Rect rc = HwndClientRect(hwnd);
          DoubleBuffer buffer(hwnd, rc);
          HDC memDC = buffer.GetDC();
@@ -1823,7 +1890,7 @@ index 5a7b9a4..22a6a37 100644
          HdcFillRect(memDC, rc, bg);
          DeleteObject(bg);
          for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
-@@ -14772,7 +14816,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14772,7 +14821,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  
@@ -1832,8 +1899,47 @@ index 5a7b9a4..22a6a37 100644
      if (tb && !win->isToolbarOverlay) {
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
+diff --git a/src/Tabs.cpp b/src/Tabs.cpp
+index b42587a..eef912c 100644
+--- a/src/Tabs.cpp
++++ b/src/Tabs.cpp
+@@ -363,6 +363,7 @@ void TabsSelect(MainWindow* win, int tabIndex) {
+         return;
+     }
+
++    if (!CommitContentTextEdit(win)) return;
+     // same work as in onSelectionChanging and onSelectionChanged
+     SaveCurrentWindowTab(win);
+     int prevIdx = tabsCtrl->SetSelected(tabIndex);
+@@ -608,6 +609,10 @@ static void MainWindowTabClosed(MainWindow* win, TabsCtrl::ClosedEvent* ev) {
+ }
+
+ static void MainWindowTabSelectionChanging(MainWindow* win, TabsCtrl::SelectionChangingEvent* ev) {
++    if (!CommitContentTextEdit(win)) {
++        ev->preventChanging = true;
++        return;
++    }
+     // TODO: Should we allow the switch of the tab if we are in process of printing?
+     SaveCurrentWindowTab(win);
+     ev->preventChanging = false;
+@@ -794,6 +799,7 @@ void GoToHomeTab(MainWindow* win) {
+     }
+
+     // InsertTab selects without TCN_SELCHANGE, so save / load the models here
++    if (!CommitContentTextEdit(win)) return;
+     SaveCurrentWindowTab(win);
+     homeTab = InsertHomeTab(win, 0, HomeTabKind::Pinned, false);
+     UpdateTabWidth(win);
+@@ -813,6 +819,7 @@ void AddExtraHomeTab(MainWindow* win) {
+         GoToHomeTab(win);
+         return;
+     }
++    if (!CommitContentTextEdit(win)) return;
+     SaveCurrentWindowTab(win);
+     WindowTab* homeTab = InsertHomeTab(win, win->TabCount(), HomeTabKind::Extra, false);
+     UpdateTabWidth(win);
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..a28fdfc 100644
+index 567a088..d5b267f 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
 @@ -38,6 +38,7 @@
@@ -2008,7 +2114,7 @@ index 567a088..a28fdfc 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2803,787 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2803,808 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -2332,6 +2438,7 @@ index 567a088..a28fdfc 100644
 +        Rect r = b->BoundsInWindow();
 +        out.Append(fmt("property=%d rect=%d,%d,%d,%d\n", id, r.x, r.y, r.dx, r.dy));
 +    };
++    out.Append(fmt("textNotice=%d\n", tb->textNotice));
 +    dumpButton(tb->exactSize, 0);
 +    dumpButton(tb->colorButton, 1);
 +    dumpButton(tb->widthButton, 2);
@@ -2534,7 +2641,8 @@ index 567a088..a28fdfc 100644
 +    float width = -1;
 +    int fillColor = -1;
 +    int kind = PdfkaSelectionInfo(win, w, h, pt, color, width, fillColor);
-+    if (kind == tb->selectionKindPdfka && w == tb->selectionWidthPdfka &&
++    int notice = ContentEditTextNotice(win);
++    if (notice == tb->textNotice && kind == tb->selectionKindPdfka && w == tb->selectionWidthPdfka &&
 +        h == tb->selectionHeightPdfka && pt == tb->selectionSizePdfka &&
 +        color == tb->pathColor && fillColor == tb->pathFillColor && width == tb->pathWidth) return;
 +    if (kind && kind != tb->selectionKindPdfka) {
@@ -2545,6 +2653,7 @@ index 567a088..a28fdfc 100644
 +        tb->workspaceTab = tb->formatReturnTab;
 +        tb->formatActive = false;
 +    }
++    tb->textNotice = notice;
 +    tb->selectionKindPdfka = kind;
 +    tb->selectionWidthPdfka = w;
 +    tb->selectionHeightPdfka = h;
@@ -2590,6 +2699,21 @@ index 567a088..a28fdfc 100644
 +    Rect box = {left, bar.y + (bar.dy - 2 * dy) / 2, space, dy};
 +    auto* font = tb->platformFont;
 +    Color ink = PdfkaLight() ? kPdfkaInk : TbTextColor();
++    int notice = tb->textNotice;
++    if (kind == 1 && notice) {
++        if (notice & kTextOutside) {
++            title = WorkspaceLabel("Outside page", "За краем листа");
++        } else if (notice & kTextFallback) {
++            title = WorkspaceLabel("Font substituted", "Замена шрифта");
++        } else {
++            title = WorkspaceLabel("Text area grew", "Текст занял больше места");
++        }
++        if ((notice & kTextFallback) && (notice & (kTextWider | kTextOutside)) && space >= DpiScale(290)) {
++            title = (notice & kTextOutside) ? WorkspaceLabel("Font substituted · Outside page", "Замена шрифта · За краем листа")
++                                           : WorkspaceLabel("Font substituted · Larger text area", "Замена шрифта · Текст занял больше места");
++        }
++        if (PdfkaLight()) ink = MkRgb(150, 77, 0);
++    }
 +    ev->gfx->DrawText(title, box, gfxTextVCenter, font, ink);
 +    box.y += dy;
 +    auto dims = fmt("%.1f × %.1f pt", (double)tb->selectionWidthPdfka, (double)tb->selectionHeightPdfka);
@@ -2723,7 +2847,10 @@ index 567a088..a28fdfc 100644
 +                b->textPadding = {DpiScale(3), DpiScale(5), DpiScale(3), DpiScale(hasIcon ? 24 : 5)};
 +                if (row->rtl) std::swap(b->textPadding.left, b->textPadding.right);
 +            }
-+            if (item.command <= CmdLast && item.measureTool < 0) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
++            if (item.command == CmdToggleEditContent) {
++                b->SetTooltip(WorkspaceLabel("Ctrl+click selects multiple objects. Ctrl+D duplicates. Double-click edits text.",
++                                             "Ctrl+щелчок — выбор нескольких объектов. Ctrl+D — дублировать. Двойной щелчок — изменить текст."));
++            } else if (item.command <= CmdLast && item.measureTool < 0) b->SetTooltip(ToolbarTipTemp(item.command, label, false));
 +            else b->SetTooltip(label);
 +            b->onClick = MkFunc1(OnWorkspaceButtonClicked, win);
 +            VecAppend(tb->workspaceItems, (VirtCtrl*)b);
@@ -2796,7 +2923,7 @@ index 567a088..a28fdfc 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3596,19 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3617,19 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2816,7 +2943,7 @@ index 567a088..a28fdfc 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3618,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3639,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2825,7 +2952,7 @@ index 567a088..a28fdfc 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3706,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3727,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2834,7 +2961,7 @@ index 567a088..a28fdfc 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3722,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3743,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2857,7 +2984,7 @@ index 567a088..a28fdfc 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3785,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3806,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2867,7 +2994,7 @@ index 567a088..a28fdfc 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3801,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3822,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2881,7 +3008,7 @@ index 567a088..a28fdfc 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3829,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3850,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2890,7 +3017,7 @@ index 567a088..a28fdfc 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3865,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3886,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2914,7 +3041,7 @@ index 567a088..a28fdfc 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3917,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3938,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2926,7 +3053,7 @@ index 567a088..a28fdfc 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3947,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3968,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2940,7 +3067,7 @@ index 567a088..a28fdfc 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3992,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +4013,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2963,7 +3090,7 @@ index 567a088..a28fdfc 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +4017,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +4038,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2991,7 +3118,7 @@ index 567a088..a28fdfc 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +4175,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +4196,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -3003,7 +3130,7 @@ index 567a088..a28fdfc 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +4215,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +4236,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -3036,7 +3163,7 @@ index 567a088..a28fdfc 100644
 +    return DpiScale(compact ? 40 : 72);
 +}
 diff --git a/src/Toolbar.h b/src/Toolbar.h
-index 1d87d0b..4ef472a 100644
+index 1d87d0b..7630a7b 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
 @@ -19,11 +19,18 @@ struct VirtText;
@@ -3066,7 +3193,7 @@ index 1d87d0b..4ef472a 100644
  void TogglePdfAnnotationsToolbar(MainWindow*);
  void EnablePdfAnnotationsToolbar(MainWindow*);
  int ToolbarIconSize();
-@@ -148,6 +156,41 @@ struct ToolbarVirt {
+@@ -148,6 +156,42 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
@@ -3081,6 +3208,7 @@ index 1d87d0b..4ef472a 100644
 +    float selectionWidthPdfka = 0;
 +    float selectionHeightPdfka = 0;
 +    float selectionSizePdfka = 0;
++    int textNotice = 0;
 +    int pathColor = -1;
 +    int pathFillColor = -1;
 +    VirtText* fillButton = nullptr;
@@ -3775,13 +3903,14 @@ index 177909e..4ac3def 100644
  #define kCmdArgState StrL("state")
  #define kCmdArgName StrL("name")
 diff --git a/src/shared/ContentEditCommon.cpp b/src/shared/ContentEditCommon.cpp
-index f649a8b..9cf6d9a 100644
+index f649a8b..3fe37ae 100644
 --- a/src/shared/ContentEditCommon.cpp
 +++ b/src/shared/ContentEditCommon.cpp
-@@ -74,6 +74,10 @@ struct ContentEditState {
+@@ -74,6 +74,11 @@ struct ContentEditState {
      int hoverIdx = -1;
      int selPage = 0;
      int selIdx = -1;
++    int textNotice = 0;
 +    Vec<int> selected; // sorted, unique, all on selPage
 +    Vec<int> copied;   // indices on copyPage, valid until the next content change
 +    int copyPage = 0;
@@ -3789,7 +3918,12 @@ index f649a8b..9cf6d9a 100644
 
      // mouse
      bool pressed = false;
-@@ -126,6 +130,55 @@ static void ClearSelection(ContentEditState* st) {
+@@ -122,10 +127,62 @@ static void FreePages(ContentEditState* st) {
+ }
+
+ static void ClearSelection(ContentEditState* st) {
++    st->textNotice = 0;
+     st->hoverPage = 0;
      st->hoverIdx = -1;
      st->selPage = 0;
      st->selIdx = -1;
@@ -3803,6 +3937,7 @@ index f649a8b..9cf6d9a 100644
 +}
 +
 +static void SetSelection(ContentEditState* st, int pageNo, int idx) {
++    st->textNotice = 0;
 +    VecReset(st->selected);
 +    st->selPage = idx >= 0 ? pageNo : 0;
 +    st->selIdx = idx;
@@ -3819,6 +3954,7 @@ index f649a8b..9cf6d9a 100644
 +}
 +
 +static void ToggleSelected(ContentEditState* st, int pageNo, int idx) {
++    st->textNotice = 0;
 +    if (pageNo != st->selPage) {
 +        SetSelection(st, pageNo, idx);
 +        return;
@@ -3845,7 +3981,7 @@ index f649a8b..9cf6d9a 100644
  }
 
  // drops everything that belongs to an engine other than the current one
-@@ -136,6 +189,7 @@ static void SyncEngine(ContentEditState* st) {
+@@ -136,6 +193,7 @@ static void SyncEngine(ContentEditState* st) {
      }
      FreePages(st);
      ClearSelection(st);
@@ -3853,7 +3989,7 @@ index f649a8b..9cf6d9a 100644
      st->engine = engine;
  }
 
-@@ -233,6 +287,25 @@ static Rect ElemScreenRect(ContentEditState* st, int pageNo, int idx) {
+@@ -233,6 +291,25 @@ static Rect ElemScreenRect(ContentEditState* st, int pageNo, int idx) {
      return rc;
  }
 
@@ -3879,7 +4015,7 @@ index f649a8b..9cf6d9a 100644
  static Rect HandleRect(Rect rc, int corner) {
      int sz = DpiScale(kHandlePx);
      int x = (corner == kCornerTL || corner == kCornerBL) ? rc.x : rc.x + rc.dx;
-@@ -244,7 +317,7 @@ static int CornerAt(ContentEditState* st, Point pt) {
+@@ -244,7 +321,7 @@ static int CornerAt(ContentEditState* st, Point pt) {
      if (st->selIdx < 0 || st->editing) {
          return -1;
      }
@@ -3888,7 +4024,7 @@ index f649a8b..9cf6d9a 100644
      if (rc.IsEmpty()) {
          return -1;
      }
-@@ -264,13 +337,13 @@ bool ContentEditGetPaint(MainWindow* win, ContentEditPaint* out) {
+@@ -264,13 +341,13 @@ bool ContentEditGetPaint(MainWindow* win, ContentEditPaint* out) {
      if (!st || !st->on || !win->AsFixed()) {
          return false;
      }
@@ -3904,6 +4040,17 @@ index f649a8b..9cf6d9a 100644
          out->hasSel = !out->sel.IsEmpty();
      }
      if (out->hasSel && !st->editing && st->drag == EditDrag::None) {
+@@ -328,10 +405,6 @@ void ToggleContentEdit(MainWindow* win) {
+     ClearSelection(st);
+     // the text selection holds on to page text that edits throw away
+     DeleteOldSelectionInfo(win, true);
+-    ShowTemporaryNotification(win,
+-                              Tr("Editing page content: click to select, drag to move, drag a corner to resize, "
+-                                 "double-click text to change it. Del deletes, Ctrl+Z undoes, Esc leaves."),
+-                              kNotif5SecsTimeOut * 2);
+     ScheduleRepaint(win, 0);
+     ToolbarUpdateStateForWindow(win, false);
+ }
 @@ -346,6 +419,7 @@ void ExitContentEdit(MainWindow* win) {
      st->on = false;
      FreePages(st);
@@ -4044,9 +4191,9 @@ index f649a8b..9cf6d9a 100644
      }
 -    *out = ElemScreenRect(st, st->selPage, st->selIdx);
 +    *out = SelectedScreenRect(st);
-     return !out->IsEmpty();
- }
-
++    return !out->IsEmpty();
++}
++
 +int ContentEditSelectionCount(MainWindow* win) {
 +    auto* st = GetState(win);
 +    return st && st->on ? len(st->selected) : 0;
@@ -4061,9 +4208,9 @@ index f649a8b..9cf6d9a 100644
 +    auto* st = GetState(win);
 +    if (!st || !st->on || i < 0 || i >= len(st->selected)) return false;
 +    *out = ElemScreenRect(st, st->selPage, st->selected[i]);
-+    return !out->IsEmpty();
-+}
-+
+     return !out->IsEmpty();
+ }
+
 +bool ContentEditCopy(MainWindow* win) {
 +    auto* st = GetState(win);
 +    if (!st || !st->on || st->editing || st->pressed || !len(st->selected)) return false;
@@ -4130,7 +4277,74 @@ index f649a8b..9cf6d9a 100644
  TempStr ContentEditStateTemp(MainWindow* win) {
      ContentEditState* st = GetState(win);
      if (!st || !st->on) {
-@@ -601,6 +779,7 @@ void ContentEditFinishTextEdit(MainWindow* win, bool commit, Str text, bool refo
+@@ -572,35 +750,57 @@ bool ContentEditIsEditing(MainWindow* win) {
+     return st && st->editing;
+ }
+
+-void ContentEditFinishTextEdit(MainWindow* win, bool commit, Str text, bool refocusFrame) {
++int ContentEditTextNotice(MainWindow* win) {
++    auto* st = GetState(win);
++    return st && st->on && len(st->selected) == 1 ? st->textNotice : 0;
++}
++
++bool ContentEditFinishTextEdit(MainWindow* win, bool commit, Str text, bool refocusFrame) {
+     ContentEditState* st = GetState(win);
+-    if (!st || !st->editing) {
+-        return;
+-    }
++    if (!st || !st->editing) return true;
+     int pageNo = st->editPage;
+     int idx = st->editIdx;
+-    // first, so what the app does while closing the box doesn't come back here
+-    st->editing = false;
+-    st->editIdx = -1;
+-    ContentEditAppEndTextEdit(win, refocusFrame);
+-
++    // Never resolve a stale page/index pair in a different document.
++    if (commit && st->engine != CurrentEngine(win)) return false;
+     PdfElem* el = commit ? GetElem(st, pageNo, idx) : nullptr;
+-    if (el && !str::Eq(text, el->text)) {
+-        RectF where = el->bbox;
+-        PdfPageContent* pc = GetPage(st, pageNo);
++    if (commit && (!el || el->kind != PdfElemKind::Text)) return false;
++    bool changed = el && !str::Eq(text, el->text);
++    RectF where;
++    bool fallback = false;
++    if (changed) {
++        where = el->bbox;
+         const char* err = nullptr;
+         BeforeChange(st);
+-        if (PdfContentSetText(st->engine, pc, idx, text, &err)) {
+-            AfterChange(st, pageNo);
+-            ReselectAt(st, pageNo, where);
+-        } else {
+-            FailedChange(st, pageNo, err);
++        if (!PdfContentSetText(st->engine, GetPage(st, pageNo), idx, text, &err, &fallback)) {
++            // Keep the draft available for correction or copying.
++            ShowEditFailed(st, err);
++            return false;
++        }
++    }
++    st->editing = false;
++    st->editIdx = -1;
++    ContentEditAppEndTextEdit(win, refocusFrame);
++    if (changed) {
++        AfterChange(st, pageNo);
++        ReselectAt(st, pageNo, where);
++        auto* fresh = GetPage(st, pageNo);
++        auto* line = fresh ? PdfContentElem(fresh, idx) : nullptr;
++        if (len(text) && line && line->kind == PdfElemKind::Text && !line->bbox.Intersect(where).IsEmpty()) {
++            SetSelection(st, pageNo, idx);
++            RectF r = line->bbox;
++            RectF page = st->engine->PageMediabox(pageNo);
++            if (fallback) st->textNotice |= kTextFallback;
++            if (r.dx > where.dx + 1 || r.dy > where.dy + 1) st->textNotice |= kTextWider;
++            if (r.x < page.x - 1 || r.y < page.y - 1 || r.x + r.dx > page.x + page.dx + 1 ||
++                r.y + r.dy > page.y + page.dy + 1) st->textNotice |= kTextOutside;
+         }
+     }
+     ScheduleRepaint(win, 0);
++    return true;
  }
 
  static bool StartTextEdit(ContentEditState* st, int pageNo, int idx) {
@@ -4138,7 +4352,7 @@ index f649a8b..9cf6d9a 100644
      PdfElem* el = GetElem(st, pageNo, idx);
      DisplayModel* dm = st->win->AsFixed();
      if (!el || el->kind != PdfElemKind::Text || !dm || st->editing) {
-@@ -612,8 +791,7 @@ static bool StartTextEdit(ContentEditState* st, int pageNo, int idx) {
+@@ -612,8 +812,7 @@ static bool StartTextEdit(ContentEditState* st, int pageNo, int idx) {
      }
      float zoom = dm->GetZoomReal(pageNo);
      int fontPx = std::max(9, (int)(el->fontSize * zoom * 0.95f));
@@ -4148,7 +4362,7 @@ index f649a8b..9cf6d9a 100644
      st->editPage = pageNo;
      st->editIdx = idx;
      st->editing = true;
-@@ -628,13 +806,13 @@ static bool StartTextEdit(ContentEditState* st, int pageNo, int idx) {
+@@ -628,13 +827,13 @@ static bool StartTextEdit(ContentEditState* st, int pageNo, int idx) {
 
  // ----- input
 
@@ -4164,7 +4378,7 @@ index f649a8b..9cf6d9a 100644
      int pageNo = 0;
      int idx = -1;
      if (corner < 0 && !HitTest(st, pt, &pageNo, &idx)) {
-@@ -651,8 +829,15 @@ bool ContentEditOnMouseDown(MainWindow* win, int x, int y) {
+@@ -651,8 +850,15 @@ bool ContentEditOnMouseDown(MainWindow* win, int x, int y) {
      if (corner >= 0) {
          st->corner = corner;
      } else {
@@ -4182,7 +4396,7 @@ index f649a8b..9cf6d9a 100644
          st->corner = -1;
      }
      st->pressed = true;
-@@ -672,7 +857,7 @@ static Rect ResizedRect(ContentEditState* st, Point pt, bool shift) {
+@@ -672,7 +878,7 @@ static Rect ResizedRect(ContentEditState* st, Point pt, bool shift) {
      float w = (float)std::abs(pt.x - ax);
      float h = (float)std::abs(pt.y - ay);
      PdfElem* el = GetElem(st, st->selPage, st->selIdx);
@@ -4191,7 +4405,7 @@ index f649a8b..9cf6d9a 100644
      if (shift) {
          keepRatio = !keepRatio;
      }
-@@ -724,7 +909,7 @@ bool ContentEditOnMouseMove(MainWindow* win, int x, int y, bool shift, bool left
+@@ -724,7 +930,7 @@ bool ContentEditOnMouseMove(MainWindow* win, int x, int y, bool shift, bool left
              if (!IsDragDistance(st->downPt.x, x, st->downPt.y, y)) {
                  return true;
              }
@@ -4200,7 +4414,7 @@ index f649a8b..9cf6d9a 100644
              if (st->startRc.IsEmpty()) {
                  FinishDrag(st);
                  return true;
-@@ -823,6 +1008,7 @@ bool ContentEditOnDoubleClick(MainWindow* win, int x, int y) {
+@@ -823,6 +1029,7 @@ bool ContentEditOnDoubleClick(MainWindow* win, int x, int y) {
          return false;
      }
      FinishDrag(st);
@@ -4208,7 +4422,7 @@ index f649a8b..9cf6d9a 100644
      PdfElem* el = GetElem(st, pageNo, idx);
      if (el && el->kind == PdfElemKind::Text) {
          StartTextEdit(st, pageNo, idx);
-@@ -857,9 +1043,12 @@ bool ContentEditCursorAt(MainWindow* win, int x, int y, ContentEditCursor* out)
+@@ -857,9 +1064,12 @@ bool ContentEditCursorAt(MainWindow* win, int x, int y, ContentEditCursor* out)
 
  bool ContentEditWantsKey(MainWindow* win, int vk, bool ctrl, bool alt) {
      ContentEditState* st = GetState(win);
@@ -4222,7 +4436,7 @@ index f649a8b..9cf6d9a 100644
      if (vk == VK_ESCAPE) {
          return true;
      }
-@@ -885,6 +1074,10 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
+@@ -885,6 +1095,10 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
      if (!st || !st->on || st->editing) {
          return false;
      }
@@ -4233,7 +4447,7 @@ index f649a8b..9cf6d9a 100644
      if (vk == VK_ESCAPE) {
          if (st->drag != EditDrag::None || st->pressed) {
              FinishDrag(st);
-@@ -947,3 +1140,98 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
+@@ -947,3 +1161,98 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
      ScheduleRepaint(win, 0);
      return true;
  }
@@ -4333,7 +4547,7 @@ index f649a8b..9cf6d9a 100644
 +    return true;
 +}
 diff --git a/src/shared/ContentEditCommon.h b/src/shared/ContentEditCommon.h
-index 5773e69..0deb306 100644
+index 5773e69..4563cba 100644
 --- a/src/shared/ContentEditCommon.h
 +++ b/src/shared/ContentEditCommon.h
 @@ -34,7 +34,7 @@ void ContentEditForgetPages(MainWindow*);
@@ -4345,7 +4559,19 @@ index 5773e69..0deb306 100644
  // leftDown: the left button really is down (a drag whose button went up unseen ends)
  bool ContentEditOnMouseMove(MainWindow*, int x, int y, bool shift, bool leftDown);
  // the mouse capture was taken away: ends a drag without making a change
-@@ -82,6 +82,12 @@ bool ContentEditSelect(MainWindow*, int pageNo, int idx);
+@@ -74,7 +74,10 @@ bool ContentEditIsEditing(MainWindow*);
+ // The app's box ended (Enter / Tab / focus lost: commit; Esc: cancel). text is
+ // what was typed, utf8. refocusFrame: give the keyboard focus back to the frame
+ // (not when the box lost it because the user went elsewhere).
+-void ContentEditFinishTextEdit(MainWindow*, bool commit, Str text, bool refocusFrame = true);
++bool CommitContentTextEdit(MainWindow*); // Windows, called while the outgoing tab is still active
++enum ContentTextNotice { kTextFallback = 1, kTextWider = 2, kTextOutside = 4 };
++int ContentEditTextNotice(MainWindow*);
++bool ContentEditFinishTextEdit(MainWindow*, bool commit, Str text, bool refocusFrame = true);
+
+ // for the test hook
+ bool ContentEditSelect(MainWindow*, int pageNo, int idx);
+@@ -82,6 +85,12 @@ bool ContentEditSelect(MainWindow*, int pageNo, int idx);
  TempStr ContentEditStateTemp(MainWindow*);
  // the selected element on screen, false if none
  bool ContentEditSelectionRect(MainWindow*, Rect* out);
@@ -5107,7 +5333,7 @@ index c404dd6..bc7be0b 100644
 -TempStr MeasurementTestStateTemp(MeasurementState* bar);
 +TempStr MeasurementTestStateTemp(MeasurementState* bar, int activePage = 0);
 diff --git a/src/shared/PdfContentEdit.cpp b/src/shared/PdfContentEdit.cpp
-index 73bacab..0fe6db8 100644
+index 73bacab..e581aa8 100644
 --- a/src/shared/PdfContentEdit.cpp
 +++ b/src/shared/PdfContentEdit.cpp
 @@ -33,6 +33,7 @@
@@ -5477,8 +5703,42 @@ index 73bacab..0fe6db8 100644
  // ----- new text
 
  // the Unicode character a font shows for a character id, -1 if not known
+@@ -1643,6 +1880,7 @@ static void AppendName(fz_context* ctx, fz_buffer* buf, const char* name) {
+ }
+
+ struct SetTextArgs {
++    bool usedFallback = false;
+     const int* runes = nullptr;
+     int nRunes = 0;
+     Vec<int> lineEnds;
+@@ -1709,6 +1947,7 @@ static void BuildSetText(fz_context* ctx, pdf_page* page, PdfPageContent* pc, Re
+                 a->err = "No available font has all of these characters.";
+                 fz_throw(ctx, FZ_ERROR_ARGUMENT, "no font for the text");
+             }
++            a->usedFallback = true;
+             AppendName(ctx, show, fallback);
+             AppendNum(ctx, show, first.fontSize);
+             fz_append_string(ctx, show, "Tf ");
+@@ -1731,7 +1970,8 @@ static void BuildSetText(fz_context* ctx, pdf_page* page, PdfPageContent* pc, Re
+     }
+ }
+
+-bool PdfContentSetText(EngineBase* engine, PdfPageContent* pc, int idx, Str utf8, const char** errOut) {
++bool PdfContentSetText(EngineBase* engine, PdfPageContent* pc, int idx, Str utf8, const char** errOut, bool* usedFallback) {
++    if (usedFallback) *usedFallback = false;
+     PdfElem* el = PdfContentElem(pc, idx);
+     if (!el || el->kind != PdfElemKind::Text) {
+         if (errOut) {
+@@ -1765,6 +2005,7 @@ bool PdfContentSetText(EngineBase* engine, PdfPageContent* pc, int idx, Str utf8
+     args.runes = runes.els;
+     args.nRunes = len(runes);
+     bool ok = ApplyEdit(engine, pc, idx, "Edit text", BuildSetText, &args);
++    if (ok && usedFallback) *usedFallback = args.usedFallback;
+     if (!ok && errOut) {
+         *errOut = args.err ? args.err : "The page could not be changed.";
+     }
 diff --git a/src/shared/PdfContentEdit.h b/src/shared/PdfContentEdit.h
-index 162d8f2..54e5e74 100644
+index 162d8f2..aa6edfb 100644
 --- a/src/shared/PdfContentEdit.h
 +++ b/src/shared/PdfContentEdit.h
 @@ -32,6 +32,12 @@ struct PdfElem {
@@ -5494,7 +5754,7 @@ index 162d8f2..54e5e74 100644
      // which parts (see PdfContentEdit.cpp) make this element
      int firstPart = 0;
      int nParts = 0;
-@@ -53,12 +59,20 @@ PdfElem* PdfContentElem(PdfPageContent*, int idx);
+@@ -53,14 +59,22 @@ PdfElem* PdfContentElem(PdfPageContent*, int idx);
  // the smallest element at pt (page coordinates), -1 if none
  int PdfContentHitTest(PdfPageContent*, PointF pt, float slack);
 
@@ -5513,7 +5773,10 @@ index 162d8f2..54e5e74 100644
 +enum class PdfBatchAction { Transform, Delete, Duplicate };
 +bool PdfContentBatch(EngineBase*, PdfPageContent*, const int* ids, int count, PdfBatchAction action, PdfEditMatrix m);
  // errOut (optional, static string) says why the text couldn't be set
- bool PdfContentSetText(EngineBase*, PdfPageContent*, int idx, Str utf8, const char** errOut);
+-bool PdfContentSetText(EngineBase*, PdfPageContent*, int idx, Str utf8, const char** errOut);
++bool PdfContentSetText(EngineBase*, PdfPageContent*, int idx, Str utf8, const char** errOut, bool* usedFallback = nullptr);
+
+ //--- the content stream's tokenizer, exposed for unit tests
 
 @@ -98,6 +112,8 @@ struct PdfOp {
      // included) to here
