@@ -21,6 +21,26 @@ def callouts(pipe):
     return {int(p): (int(style),float(x),float(y),int(sx),int(sy),text)
             for p,style,x,y,sx,sy,text in re.findall(PATTERN, dump)}
 
+def editor_state(pipe):
+    dump = request(pipe, 74, ["callout", 0, 0])
+    match = re.search(r"freeTextEdit active=(\d) rect=(-?\d+),(-?\d+),(\d+),(\d+) text=([^\r\n]*)", dump)
+    assert match, dump
+    return int(match[1]), match[6]
+
+def find_editor(u, canvas, expected):
+    # The canvas also contains unrelated Edit children. Match the live box's
+    # text as the upstream FreeText integration test does.
+    child = None
+    while True:
+        child = u.FindWindowExW(canvas, child, "Edit", None)
+        if not child:
+            return None
+        length = u.SendMessageW(child, 0x000E, 0, 0) # WM_GETTEXTLENGTH
+        buf = C.create_unicode_buffer(length + 1)
+        u.SendMessageW(child, 0x000D, len(buf), C.addressof(buf)) # WM_GETTEXT
+        if buf.value == expected:
+            return child
+
 def run(u, pdf, profile, saved):
     profile.mkdir()
     name = "pdfka-callout-" + uuid.uuid4().hex
@@ -30,6 +50,7 @@ def run(u, pdf, profile, saved):
     timer = threading.Timer(150, proc.kill)
     timer.daemon = True
     timer.start()
+    completed = False
     try:
         with connect(proc, name) as pipe:
             request(pipe, IDLE)
@@ -74,13 +95,18 @@ def run(u, pdf, profile, saved):
                 mouse(box,True)
                 request(pipe,IDLE)
                 # Automatic in-place text editing is part of the existing FreeText workflow.
-                edit=u.FindWindowExW(canvas,None,"Edit",None)
-                assert edit, "No in-place callout text editor"
-                note="Проверить узел " + str(page)
-                value=C.create_unicode_buffer(note)
-                u.SendMessageW(edit,0x000C,0,C.addressof(value))
-                u.SendMessageW(edit,0x0102,10,0) # Ctrl+Enter delivered as LF
-                request(pipe,IDLE)
+                active, placeholder = editor_state(pipe)
+                assert active and placeholder, (active, placeholder)
+                edit = find_editor(u, canvas, placeholder)
+                assert edit, "No matching live in-place callout text editor"
+                note = "Проверить узел " + str(page)
+                value = C.create_unicode_buffer(note)
+                assert u.SendMessageW(edit, 0x000C, 0, C.addressof(value)), "WM_SETTEXT failed"
+                assert editor_state(pipe) == (1, note), "The live edit box did not receive the text"
+                capture(h, f"callout-editing-{page}")
+                u.SendMessageW(edit, 0x0102, 10, 0) # Ctrl+Enter delivered as LF
+                request(pipe, IDLE)
+                assert editor_state(pipe) == (0, ""), "In-place editor stayed open"
                 actual=callouts(pipe)[page]
                 assert actual[0]==5 and actual[-1]==note, actual
                 assert abs(actual[3]-tip[0])<=2 and abs(actual[4]-tip[1])<=2, (actual,tip)
@@ -88,12 +114,20 @@ def run(u, pdf, profile, saved):
                 capture(h,f"callout-created-{page}")
             if saved is None:
                 invoke("CmdSaveAnnotations")
-                return result
+            completed = True
+            return result
     finally:
         try:
             if proc.poll() is None:
-                u.SendMessageW(frame(u,proc),0x10,0,0)
-                proc.wait(4)
+                if completed:
+                    # Do not block in SendMessage if a save prompt appears.
+                    u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
+                    u.PostMessageW.restype = W.BOOL
+                    u.PostMessageW(frame(u, proc), 0x10, 0, 0)
+                    proc.wait(4)
+                else:
+                    proc.kill()
+                    proc.wait(4)
         except (RuntimeError,subprocess.TimeoutExpired):
             proc.kill()
         finally:
