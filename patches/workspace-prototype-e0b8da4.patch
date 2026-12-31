@@ -93,7 +93,15 @@ diff --git a/src/Canvas.cpp b/src/Canvas.cpp
 index e37f11b..6752c71 100644
 --- a/src/Canvas.cpp
 +++ b/src/Canvas.cpp
-@@ -4148,9 +4148,15 @@ static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM l
+@@ -3464,6 +3464,7 @@
+     WindowTab* tab = win->CurrentTab();
+     PaintAnnotationPlacement(win, hdc, dm);
+     PaintContentEditOverlay(win, hdc);
++    if (win->hwndWorkspace) PdfkaSyncSelection(win);
+     PaintHoveredAnnotationMark(win, hdc, dm);
+     RepositionAnnotationHoverOverlay(win);
+     RepositionAnnotationTextPopup(win);
+@@ -4148,9 +4149,15 @@ static LRESULT CanvasOnMouseWheel(MainWindow* win, UINT msg, WPARAM wp, LPARAM l
      bool isCtrl = (LOWORD(wp) & MK_CONTROL) || IsCtrlPressed();
      bool isAlt = (LOWORD(wp) & MK_ALT) || IsAltPressed();
      bool isRightButton = (LOWORD(wp) & MK_RBUTTON) || IsRightButtonPressed();
@@ -111,7 +119,7 @@ index e37f11b..6752c71 100644
          return 0;
      }
      wp = MaybeInvertWheel(wp);
-@@ -5151,10 +5157,22 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5151,10 +5158,22 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MOUSEMOVE:
@@ -134,7 +142,7 @@ index e37f11b..6752c71 100644
              win->annotationUnderCursor = nullptr;
              // the link tip is topmost and doesn't hide itself: a window that
              // comes up under the pointer would leave it on top (#6687)
-@@ -5176,6 +5194,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5176,6 +5195,7 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_CAPTURECHANGED:
@@ -142,7 +150,7 @@ index e37f11b..6752c71 100644
              ReadingBarCancelDrag(win);
              LaserTrailOnCaptureChanged(win, (HWND)lp);
              ContentEditOnCaptureChanged(win);
-@@ -5186,7 +5205,23 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5186,7 +5206,23 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              OnMouseLeftButtonDblClk(win, x, y, wp);
              return 0;
  
@@ -166,7 +174,7 @@ index e37f11b..6752c71 100644
              // drive auto-scroll from a high-frequency timer (with fractional-pixel
              // accumulation in the handler) so it's smooth, not choppy (issue #2693)
              // TODO: Create window that shows location of initial click for reference
-@@ -5199,10 +5234,16 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5199,10 +5235,16 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MBUTTONUP:
@@ -183,7 +191,7 @@ index e37f11b..6752c71 100644
              OnMouseRightButtonDown(win, x, y);
              return 0;
  
-@@ -5223,9 +5264,11 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
+@@ -5223,9 +5265,11 @@ static LRESULT WndProcCanvasFixedPageUI(MainWindow* win, HWND hwnd, UINT msg, WP
              return 0;
  
          case WM_MOUSEWHEEL:
@@ -1973,7 +1981,7 @@ index 567a088..f0fde4c 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2803,510 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2803,550 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -2342,16 +2350,56 @@ index 567a088..f0fde4c 100644
 +
 +static bool WorkspacePrototypeEnabled();
 +
++int PdfkaSelectionInfo(MainWindow*, float&, float&, float&);
++
++void PdfkaSyncSelection(MainWindow* win) {
++    auto* tb = win->toolbarVirt;
++    if (!tb || !tb->workspaceHost) return;
++    float w = 0, h = 0, pt = 0;
++    int kind = PdfkaSelectionInfo(win, w, h, pt);
++    if (kind == tb->selectionKindPdfka && w == tb->selectionWidthPdfka &&
++        h == tb->selectionHeightPdfka && pt == tb->selectionSizePdfka) return;
++    tb->selectionKindPdfka = kind;
++    tb->selectionWidthPdfka = w;
++    tb->selectionHeightPdfka = h;
++    tb->selectionSizePdfka = pt;
++    tb->workspaceHost->Invalidate(true);
++}
++
 +static void PaintWorkspaceGroups(MainWindow* win, VirtHostPaintEvent* ev) {
 +    Rect bar = ev->clientRect;
 +    Color line = PdfkaLight() ? kPdfkaLine : TbDisabledColor();
 +    ev->gfx->FillRect({bar.x, bar.Bottom() - 1, bar.dx, 1}, line);
++    int edge = bar.x;
 +    for (auto* group : win->toolbarVirt->workspaceGroups) {
 +        if (group->GetVisibility() != Visibility::Visible) continue;
 +        Rect r = group->lastBounds;
 +        if (r.dx <= 0 || r.dy <= 0) continue;
++        edge = std::max(edge, r.Right());
 +        int x = IsUIRtl() ? r.x : r.Right() - 1;
 +        ev->gfx->FillRect({x, r.y + DpiScale(2), 1, std::max(1, r.dy - DpiScale(4))}, line);
++    }
++    auto* tb = win->toolbarVirt;
++    int kind = tb->selectionKindPdfka;
++    int left = edge + DpiScale(12);
++    int space = bar.Right() - left - DpiScale(4);
++    if (!kind || !IsContentEditOn(win) || IsUIRtl() || space < DpiScale(160)) return;
++    Str title = kind == 1 ? WorkspaceLabel("Text", "Текст") :
++                kind == 2 ? WorkspaceLabel("Path", "Контур") :
++                kind == 3 ? WorkspaceLabel("Image", "Изображение") : WorkspaceLabel("Object", "Объект");
++    int dy = DpiScale(20);
++    Rect box = {left, bar.y + (bar.dy - 2 * dy) / 2, space, dy};
++    auto* font = tb->platformFont;
++    Color ink = PdfkaLight() ? kPdfkaInk : TbTextColor();
++    ev->gfx->DrawText(title, box, gfxTextVCenter, font, ink);
++    box.y += dy;
++    auto dims = fmt("%.1f × %.1f pt", (double)tb->selectionWidthPdfka, (double)tb->selectionHeightPdfka);
++    ev->gfx->DrawText(dims, box, gfxTextVCenter, font, ink);
++    if (kind == 1 && tb->selectionSizePdfka > 0 && space >= DpiScale(210)) {
++        box.y -= dy;
++        box.x += DpiScale(70);
++        box.dx -= DpiScale(70);
++        ev->gfx->DrawText(fmt("%.1f pt", (double)tb->selectionSizePdfka), box, gfxTextVCenter, font, ink);
 +    }
 +}
 +
@@ -2484,7 +2532,7 @@ index 567a088..f0fde4c 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3319,13 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3359,13 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2498,7 +2546,7 @@ index 567a088..f0fde4c 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3335,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3375,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2507,7 +2555,7 @@ index 567a088..f0fde4c 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3423,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3463,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2516,7 +2564,7 @@ index 567a088..f0fde4c 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3439,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3479,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2539,7 +2587,7 @@ index 567a088..f0fde4c 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3502,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3542,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2549,7 +2597,7 @@ index 567a088..f0fde4c 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3518,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3558,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2563,7 +2611,7 @@ index 567a088..f0fde4c 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3546,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3586,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2572,7 +2620,7 @@ index 567a088..f0fde4c 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3582,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3622,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2596,7 +2644,7 @@ index 567a088..f0fde4c 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3634,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3674,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2608,7 +2656,7 @@ index 567a088..f0fde4c 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3664,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3704,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2622,7 +2670,7 @@ index 567a088..f0fde4c 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3709,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3749,22 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2645,7 +2693,7 @@ index 567a088..f0fde4c 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3734,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3774,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2673,7 +2721,7 @@ index 567a088..f0fde4c 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +3892,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3932,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2685,7 +2733,7 @@ index 567a088..f0fde4c 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +3932,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3972,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2721,7 +2769,7 @@ diff --git a/src/Toolbar.h b/src/Toolbar.h
 index 1d87d0b..180953d 100644
 --- a/src/Toolbar.h
 +++ b/src/Toolbar.h
-@@ -19,11 +19,17 @@ struct VirtText;
+@@ -19,11 +19,18 @@ struct VirtText;
  struct ToolbarPageTotal;
  struct VirtHost;
  struct VirtIconButton;
@@ -2731,6 +2779,7 @@ index 1d87d0b..180953d 100644
  struct Wrap;
  
  void CreateToolbar(MainWindow*);
++void PdfkaSyncSelection(MainWindow*);
 +int PdfkaWorkspaceHeight(MainWindow*, int width);
 +TempStr PdfkaRibbonStateTemp(MainWindow*);
 +bool PdfkaMeasurementFits(int width, int height);
@@ -2739,7 +2788,7 @@ index 1d87d0b..180953d 100644
  void ReCreateToolbar(MainWindow* win);
  void DestroyToolbar(MainWindow* win);
  void ToolbarUpdateStateForWindow(MainWindow*, bool setButtonsVisibility);
-@@ -46,6 +52,7 @@ void UpdateToolbarState(MainWindow*);
+@@ -46,6 +53,7 @@ void UpdateToolbarState(MainWindow*);
  void UpdateToolbarAfterThemeChange(MainWindow*);
  Rect GetToolbarButtonScreenRect(MainWindow*, int cmdId);
  void ToolbarNoteDropdownClosed();
@@ -2747,7 +2796,7 @@ index 1d87d0b..180953d 100644
  void TogglePdfAnnotationsToolbar(MainWindow*);
  void EnablePdfAnnotationsToolbar(MainWindow*);
  int ToolbarIconSize();
-@@ -148,6 +155,22 @@ struct ToolbarVirt {
+@@ -148,6 +156,26 @@ struct ToolbarVirt {
      ILayout* annotationRow = nullptr;
      // the main buttons; wraps onto more rows when the window is narrow
      Wrap* buttonRow = nullptr;
@@ -2758,6 +2807,10 @@ index 1d87d0b..180953d 100644
 +    VirtSlider* pdfZoom = nullptr;
 +    int pdfkaPlacement = 0;
 +    int pdfkaMeasurement = -1;
++    int selectionKindPdfka = 0;
++    float selectionWidthPdfka = 0;
++    float selectionHeightPdfka = 0;
++    float selectionSizePdfka = 0;
 +    bool pdfkaContentEdit = false;
 +    bool pdfkaMarkup = false;
 +    bool pdfkaCompact = false;
@@ -4167,3 +4220,28 @@ index 173e963..6854c03 100644
  
      auto* col = GetCommandArg(cmd, kCmdArgColor);
      if (col && col->colorVal.parsedOk) {
+diff --git a/src/shared/ContentEditCommon.cpp b/src/shared/ContentEditCommon.cpp
+--- a/src/shared/ContentEditCommon.cpp
++++ b/src/shared/ContentEditCommon.cpp
+@@ -944,6 +944,21 @@
+     m.e = (b.x - a.x) / dist * step;
+     m.f = (b.y - a.y) / dist * step;
+     TransformSelected(st, m);
+     ScheduleRepaint(win, 0);
+     return true;
+ }
++
++// Read the same cached element used by the selection overlay.
++int PdfkaSelectionInfo(MainWindow* win, float& width, float& height, float& size) {
++    auto* st = GetState(win);
++    if (!st || !st->on || st->selIdx < 0) return 0;
++    auto* el = GetElem(st, st->selPage, st->selIdx);
++    if (!el) return 0;
++    width = el->bbox.dx;
++    height = el->bbox.dy;
++    size = el->fontSize;
++    if (el->kind == PdfElemKind::Text) return 1;
++    if (el->kind == PdfElemKind::Path) return 2;
++    if (el->kind == PdfElemKind::Image) return 3;
++    return 4;
++}
