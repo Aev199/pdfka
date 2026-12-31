@@ -130,10 +130,57 @@ def run(u, pdf, profile, reopened=None):
             ce("select",1,target[0])
             idle()
             capture(h, "content-vector-moved")
+
+            # Use the native content engine for the scale transaction. Then
+            # exercise keyboard input through the real canvas message queue.
+            assert ce("scale",1,target[0],1.25,1.5).startswith("OK")
+            idle()
+            resized = items()
+            scaled = next(e for e in resized if e[1] == "path")
+            expected = (target[2][0], target[2][1], target[2][2]*1.25, target[2][3]*1.5)
+            assert all(abs(a-b)<0.1 for a,b in zip(scaled[2], expected)), (scaled, expected)
+            assert [e for e in resized if e[1]=="text"] == [e for e in moved if e[1]=="text"]
+            invoke("CmdUndo")
+            assert items() == moved
+            invoke("CmdRedo")
+            assert items() == resized
+            ce("select",1,scaled[0])
+            idle()
+            capture(h, "content-vector-resized")
+
+            u.PostMessageW.argtypes = [W.HWND,W.UINT,W.WPARAM,W.LPARAM]
+            u.PostMessageW.restype = W.BOOL
+            def key(vk):
+                assert u.PostMessageW(canvas,0x0100,vk,0)
+                time.sleep(.4)
+                idle()
+
+            key(0x27)  # Right: one PDF point.
+            nudged = items()
+            nudge = next(e for e in nudged if e[1] == "path")
+            assert abs(nudge[2][0]-scaled[2][0]-1)<0.1, (scaled,nudge)
+            assert all(abs(a-b)<0.1 for a,b in zip(nudge[2][1:],scaled[2][1:])), (scaled,nudge)
+            assert [e for e in nudged if e[1]=="text"] == [e for e in resized if e[1]=="text"]
+            invoke("CmdUndo")
+            assert items() == resized
+
+            ce("select",1,scaled[0])
+            key(0x2E)  # Delete, not the debug deletion endpoint.
+            deleted = items()
+            assert len(deleted) == len(resized)-1 and not any(e[1]=="path" for e in deleted), deleted
+            assert [e[1:] for e in deleted] == [e[1:] for e in resized if e[1]=="text"], deleted
+            assert "sel=0:-1" in ce("state")
+            capture(h, "content-vector-deleted")
+            invoke("CmdUndo")
+            assert items() == resized
+            invoke("CmdRedo")
+            assert items() == deleted
+            invoke("CmdUndo")
+            assert items() == resized
             invoke("CmdToggleEditContent")
             assert "on=0" in ce("state")
             invoke("CmdSaveAnnotations")
-            return moved
+            return resized
     finally:
         timer.cancel()
         if proc.poll() is None:
@@ -149,4 +196,4 @@ if __name__ == "__main__":
         u = api()
         result = run(u,pdf,root/"first")
         run(u,pdf,root/"second",result)
-    print("PASS: native text retype, Cyrillic, vector move, undo/redo and saved PDF round-trip")
+    print("PASS: native text retype, Cyrillic, vector move/scale/nudge/delete, undo/redo and saved PDF round-trip")
