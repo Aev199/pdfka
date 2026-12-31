@@ -155,8 +155,43 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             assert any(e[4].replace("\u00a0", " ") == NEW for e in changed) and not any(e[4] == text[4] for e in changed), changed
             assert neighbor in changed and shape in changed, changed
 
+            ribbon = u.FindWindowExW(h,None,"PDFKA_WORKSPACE",None)
+            assert ribbon
+            def resize_text(button, before, delta):
+                line = next(e for e in before if e[1]=="text" and e!=neighbor)
+                ce("select",1,line[0])
+                idle()
+                dump = request(pipe,74,["ribbon",0,0])
+                match = re.search(rf"sizebutton={button} rect=(\d+,\d+,\d+,\d+)",dump)
+                assert match, dump
+                x,y,w,height = map(int,match[1].split(","))
+                assert w>0 and height>0
+                x += w//2
+                y += height//2
+                assert u.GetWindowRect(ribbon,C.byref(rc))
+                u.SetCursorPos(rc.left+x,rc.top+y)
+                for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
+                    u.SendMessageW(ribbon,msg,wp,(y<<16)|x)
+                idle()
+                after = items()
+                updated = next(e for e in after if e[4]==line[4])
+                assert abs(float(updated[3])-float(line[3])-delta)<0.05, (line,updated)
+                assert after == [updated if e==line else e for e in before], after
+                return after
+
+            enlarged = resize_text(1,changed,1)
+            capture(h,"content-size-increased")
+            resize_text(0,enlarged,-1)
+            invoke("CmdUndo")
+            assert items()==enlarged
+            invoke("CmdUndo")
+            assert items()==changed
+            invoke("CmdRedo")
+            assert items()==enlarged
+            changed = enlarged
             ce("select",1,shape[0])
             idle()
+            assert "sizebutton=" not in request(pipe,74,["ribbon",0,0])
             capture(h, "content-vector-selected")
             ce("move",1,shape[0],40,25)
             idle()
