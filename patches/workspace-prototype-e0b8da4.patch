@@ -4477,10 +4477,10 @@ index 173e963..6854c03 100644
      auto* col = GetCommandArg(cmd, kCmdArgColor);
      if (col && col->colorVal.parsedOk) {
 diff --git a/src/shared/ContentEditCommon.cpp b/src/shared/ContentEditCommon.cpp
-index f649a8b..eeef8e9 100644
+index f649a8b..fa68af1 100644
 --- a/src/shared/ContentEditCommon.cpp
 +++ b/src/shared/ContentEditCommon.cpp
-@@ -947,3 +947,75 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
+@@ -947,3 +947,70 @@ bool ContentEditOnKey(MainWindow* win, int vk, bool shift) {
      ScheduleRepaint(win, 0);
      return true;
  }
@@ -4507,14 +4507,9 @@ index f649a8b..eeef8e9 100644
 +bool PdfkaSetTextSize(MainWindow* win, float target) {
 +    auto* st = GetState(win);
 +    if (!st || !st->on || st->editing || st->pressed || st->selIdx < 0 || !CanEditContent(win)) return false;
-+    auto* el = GetElem(st, st->selPage, st->selIdx);
-+    if (!el || el->kind != PdfElemKind::Text || !(el->fontSize > 0)) return false;
-+    if (!(target >= 1 && target <= 512) || fabsf(target - el->fontSize) < .0001f) return false;
-+    float ratio = target / el->fontSize;
++    auto* pc = GetPage(st, st->selPage);
 +    PdfEditMatrix m;
-+    m.a = m.d = ratio;
-+    m.e = el->bbox.x * (1 - ratio);
-+    m.f = (el->bbox.y + el->bbox.dy) * (1 - ratio);
++    if (!PdfContentTextSizeMatrix(pc, st->selIdx, target, m)) return false;
 +    bool changed = TransformSelected(st, m);
 +    ScheduleRepaint(win, 0);
 +    return changed;
@@ -4557,10 +4552,18 @@ index f649a8b..eeef8e9 100644
 +    return true;
 +}
 diff --git a/src/shared/PdfContentEdit.cpp b/src/shared/PdfContentEdit.cpp
-index 73bacab..1ca8a18 100644
+index 73bacab..ade4e38 100644
 --- a/src/shared/PdfContentEdit.cpp
 +++ b/src/shared/PdfContentEdit.cpp
-@@ -64,6 +64,9 @@ struct Part {
+@@ -33,6 +33,7 @@
+ //   or else in a standard font that looks close.
+
+ #include "base/Base.h"
++#include <cmath>
+ #include "base/Pixmap.h"
+ #include <mupdf/pdf.h>
+ #include <mupdf/ucdn.h>
+@@ -64,6 +65,9 @@ struct Part {
      float size = 0; // font size in page units
      u32 color = 0;  // 0x00BBGGRR
      bool hasColor = false;
@@ -4570,7 +4573,7 @@ index 73bacab..1ca8a18 100644
      bool hasPrevGlyph = false;
      fz_point prevOrigin{};
      fz_point prevDir{};
-@@ -180,6 +183,9 @@ bool PdfContentTokenize(fz_context* ctx, Str data, Vec<PdfOp>& ops) {
+@@ -180,6 +184,9 @@ bool PdfContentTokenize(fz_context* ctx, Str data, Vec<PdfOp>& ops) {
              }
              PdfOp op;
              op.kind = PdfContentOpKind(lb.scratch);
@@ -4580,7 +4583,7 @@ index 73bacab..1ca8a18 100644
              if (op.kind == PdfOpKind::BI) {
                  // the image dictionary, then ID, then raw data up to EI
                  for (;;) {
-@@ -391,6 +397,21 @@ static void FindParts(fz_context* ctx, PdfPageContent* pc, pdf_obj* res) {
+@@ -391,6 +398,21 @@ static void FindParts(fz_context* ctx, PdfPageContent* pc, pdf_obj* res) {
                  // a path that also clips stays put: moving it would undo the clip
                  if (!pathClip) {
                      addPart(PdfElemKind::Path, start, i + 1);
@@ -4602,7 +4605,25 @@ index 73bacab..1ca8a18 100644
                  }
                  pathStart = -1;
                  pathClip = false;
-@@ -738,6 +759,10 @@ static void ElemStrokePath(fz_context* ctx, fz_device* dev, const fz_path* path,
+@@ -490,14 +512,9 @@ static void AppendNum(fz_context* ctx, fz_buffer* buf, float v) {
+ }
+
+ static void AppendMatrixOp(fz_context* ctx, fz_buffer* buf, fz_matrix m, const char* op) {
+-    AppendNum(ctx, buf, m.a);
+-    AppendNum(ctx, buf, m.b);
+-    AppendNum(ctx, buf, m.c);
+-    AppendNum(ctx, buf, m.d);
+-    AppendNum(ctx, buf, m.e);
+-    AppendNum(ctx, buf, m.f);
+-    fz_append_string(ctx, buf, op);
+-    fz_append_byte(ctx, buf, '\n');
++    // MuPDF's %g emits round-trippable PDF decimals. Four decimal places
++    // in the linear part can move a distant line when followed by Td.
++    fz_append_printf(ctx, buf, "%g %g %g %g %g %g %s\n", m.a, m.b, m.c, m.d, m.e, m.f, op);
+ }
+
+ static fz_buffer* BuildRewritten(fz_context* ctx, PdfPageContent* pc, Rewrite& rw) {
+@@ -738,6 +755,10 @@ static void ElemStrokePath(fz_context* ctx, fz_device* dev, const fz_path* path,
                             fz_matrix ctm, fz_colorspace* cs, const float* color, float, fz_color_params cp) {
      ElemRunState* st = DevState(dev);
      AddInk(st, fz_bound_path(ctx, path, stroke, ctm));
@@ -4613,7 +4634,7 @@ index 73bacab..1ca8a18 100644
      NoteColor(ctx, CurPart(st), cs, color, cp);
  }
 
-@@ -1030,6 +1055,9 @@ static void BuildElements(PdfPageContent* pc) {
+@@ -1030,6 +1051,9 @@ static void BuildElements(PdfPageContent* pc) {
          el.nParts = 1;
          el.fontSize = p.size;
          el.color = p.color;
@@ -4623,7 +4644,33 @@ index 73bacab..1ca8a18 100644
          if (isText && p.text) {
              text.Append(Str(p.text->els, p.text->len));
          }
-@@ -1339,6 +1367,47 @@ bool PdfContentDeleteElem(EngineBase* engine, PdfPageContent* pc, int idx) {
+@@ -1180,6 +1204,25 @@ static fz_matrix UserSpaceChange(fz_matrix C, PdfEditMatrix m) {
+     return fz_concat(fz_concat(C, T), fz_invert_matrix(C));
+ }
+
++bool PdfContentTextSizeMatrix(PdfPageContent* pc, int idx, float target, PdfEditMatrix& out) {
++    auto* el = PdfContentElem(pc, idx);
++    if (!el || el->kind != PdfElemKind::Text || el->nParts < 1 || !(el->fontSize > 0) ||
++        !(target >= 1 && target <= 512) || fabsf(target - el->fontSize) < .0001f) {
++        return false;
++    }
++    // Ink bounds depend on glyphs and descenders. Anchor at the original
++    // line matrix instead, including the page rotation and local transforms.
++    const Part& first = pc->parts[el->firstPart];
++    fz_matrix line = fz_concat(first.tlmAfter, first.ctm);
++    float ratio = target / el->fontSize;
++    if (!std::isfinite(ratio) || !(ratio > 0) || !std::isfinite(line.e) || !std::isfinite(line.f)) return false;
++    out = PdfEditMatrix{};
++    out.a = out.d = ratio;
++    out.e = line.e * (1 - ratio);
++    out.f = line.f * (1 - ratio);
++    return std::isfinite(out.e) && std::isfinite(out.f);
++}
++
+ static void TransformTextPart(fz_context* ctx, PdfPageContent* pc, Rewrite& rw, const Part& p, PdfEditMatrix m) {
+     fz_matrix U = UserSpaceChange(p.ctm, m);
+     int n = len(pc->ops);
+@@ -1339,6 +1382,47 @@ bool PdfContentDeleteElem(EngineBase* engine, PdfPageContent* pc, int idx) {
      return ok;
  }
 
@@ -4672,7 +4719,7 @@ index 73bacab..1ca8a18 100644
 
  // the Unicode character a font shows for a character id, -1 if not known
 diff --git a/src/shared/PdfContentEdit.h b/src/shared/PdfContentEdit.h
-index 162d8f2..8ef84d6 100644
+index 162d8f2..ede1a2f 100644
 --- a/src/shared/PdfContentEdit.h
 +++ b/src/shared/PdfContentEdit.h
 @@ -32,6 +32,10 @@ struct PdfElem {
@@ -4686,7 +4733,16 @@ index 162d8f2..8ef84d6 100644
      // which parts (see PdfContentEdit.cpp) make this element
      int firstPart = 0;
      int nParts = 0;
-@@ -59,6 +63,9 @@ int PdfContentHitTest(PdfPageContent*, PointF pt, float slack);
+@@ -53,12 +57,18 @@ PdfElem* PdfContentElem(PdfPageContent*, int idx);
+ // the smallest element at pt (page coordinates), -1 if none
+ int PdfContentHitTest(PdfPageContent*, PointF pt, float slack);
+
++// A size change keeps the start of the first line fixed in page coordinates.
++bool PdfContentTextSizeMatrix(PdfPageContent*, int idx, float target, PdfEditMatrix& out);
++
+ // Each edit rewrites the page's content and is one undo step of the document
+ // (MuPDF's journal). Refused when the page's content is no longer what the
+ // elements were found in (e.g. after an undo). The PdfPageContent no longer
  // matches the page after a successful edit: load it again.
  bool PdfContentTransformElem(EngineBase*, PdfPageContent*, int idx, PdfEditMatrix m);
  bool PdfContentDeleteElem(EngineBase*, PdfPageContent*, int idx);
@@ -4696,7 +4752,7 @@ index 162d8f2..8ef84d6 100644
  // errOut (optional, static string) says why the text couldn't be set
  bool PdfContentSetText(EngineBase*, PdfPageContent*, int idx, Str utf8, const char** errOut);
 
-@@ -98,6 +105,7 @@ struct PdfOp {
+@@ -98,6 +108,7 @@ struct PdfOp {
      // included) to here
      int end = 0;
      PdfOpKind kind = PdfOpKind::Other;

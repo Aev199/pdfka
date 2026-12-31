@@ -262,7 +262,17 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False):
             request(pipe,181,["21,5"])
             press("property",0)
             precise = items()
-            assert abs(float(next(e[3] for e in precise if e[1]=="text" and e!=neighbor))-21.5)<.05, precise
+            before_line = next(e for e in changed if e[1]=="text" and e!=neighbor)
+            after_line = next(e for e in precise if e[1]=="text" and e!=neighbor)
+            assert abs(float(after_line[3])-21.5)<.05, precise
+            # The fixture starts at (72, 792-700). The ink box includes a
+            # one-point fringe on each side, so compare centres, not edges.
+            for axis,origin in enumerate((72,92)):
+                def center(line):
+                    return line[2][axis]+line[2][axis+2]/2
+                scale = float(after_line[3])/float(before_line[3])
+                expected = origin+(center(before_line)-origin)*scale
+                assert abs(center(after_line)-expected)<.05,(axis,before_line,after_line,expected)
             assert neighbor in precise and shape in precise
             capture(h,"content-size-precise")
             invoke("CmdUndo")
