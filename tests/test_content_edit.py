@@ -16,10 +16,14 @@ from test_callout import find_editor
 NEW = "Проверено 2027"
 LINE = re.compile(r"(\d+) (\w+) bbox=([^ ]+) bg=(\d) size=([^ ]+) text='(.*)'")
 
-def fixture(path, stroke=False):
+def fixture(path, stroke=False, group=False, both=False):
     stream = b"BT /F1 18 Tf 72 700 Td (Original text) Tj ET\nBT /F1 18 Tf 72 650 Td (Keep this line) Tj ET\n0.2 0.4 0.8 rg 72 400 150 70 re f\n"
     if stroke:
         stream = stream.replace(b"0.2 0.4 0.8 rg", b"0.2 0.4 0.8 RG 1 w").replace(b"re f", b"re S")
+    if group:
+        stream += b"0.8 0.2 0.1 rg 300 400 80 55 re f\n"
+    if both:
+        stream = stream.replace(b"re f", b"re 3 w h 0.7 0.1 0.2 RG B")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -78,7 +82,7 @@ def check_plan(ce, items, invoke, idle, h, original):
     return moved
 
 
-def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False):
+def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False, both=False):
     profile.mkdir()
     name = "pdfka-content-" + uuid.uuid4().hex
     proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
@@ -138,6 +142,113 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False):
                 m = re.search(r"paint=(-?\d+) width=(-?[\d.]+)", dump)
                 assert m, dump
                 return int(m[1]), float(m[2])
+
+            if group:
+                paths = [e for e in original if e[1] == "path"]
+                assert len(paths) == 2, original
+                invoke("CmdToggleEditContent")
+                if reopened is not None:
+                    assert original == reopened, (original, reopened)
+                    capture(h, "content-group-reopened")
+                    return
+
+                def selection_center(index):
+                    assert ce("select", 1, index).startswith("OK")
+                    idle()
+                    x,y,w,height = map(int, ce("selrect").split()[1:])
+                    return x+w//2, y+height//2
+
+                second = selection_center(paths[1][0])
+                selection_center(paths[0][0])
+                assert u.GetWindowRect(canvas,C.byref(rc))
+                x,y = second
+                u.SetCursorPos(rc.left+x,rc.top+y)
+                lp = (y<<16)|x
+                for msg,wp in [(0x200,0x0008),(0x201,0x0009),(0x202,0x0008)]:
+                    u.SendMessageW(canvas,msg,wp,lp)
+                idle()
+                capture(h, "content-group")
+                press("property",4)
+                duplicated = items()
+                assert len(duplicated) == len(original)+2, duplicated
+                # The editor must automatically select both copies.
+                copy_ids = [path[0]+i+1 for i,path in enumerate(paths)]
+                copies = [next(e for e in duplicated if e[0]==index) for index in copy_ids]
+                for source, copy in zip(paths,copies):
+                    assert copy[1]==source[1] and abs(copy[2][0]-source[2][0]-12)<.1, (source,copy)
+                    assert abs(abs(copy[2][1]-source[2][1])-12)<.1, (source,copy)
+                capture(h, "content-group-copied")
+                u.PostMessageW.argtypes = [W.HWND,W.UINT,W.WPARAM,W.LPARAM]
+                u.PostMessageW.restype = W.BOOL
+                assert u.PostMessageW(canvas,0x100,0x27,0)
+                time.sleep(.4)
+                idle()
+                moved = items()
+                for copy in copies:
+                    updated = next(e for e in moved if e[0]==copy[0])
+                    assert abs(updated[2][0]-copy[2][0]-1)<.1, (copy,updated)
+                assert u.PostMessageW(canvas,0x100,0x2E,0)
+                time.sleep(.4)
+                idle()
+                deleted = items()
+                assert deleted==original, (deleted,original)
+                invoke("CmdUndo")
+                assert items()==moved
+                invoke("CmdRedo")
+                assert items()==deleted
+                invoke("CmdUndo")
+                assert items()==moved
+                invoke("CmdToggleEditContent")
+                invoke("CmdSaveAnnotations")
+                return moved
+
+            if both:
+                shape = next(e for e in original if e[1]=="path")
+                invoke("CmdToggleEditContent")
+                def select_both():
+                    assert ce("select",1,shape[0]).startswith("OK")
+                    idle()
+                    dump = request(pipe,74,["ribbon",0,0])
+                    m = re.search(r"paint=(-?\d+) width=([\d.]+).*?fill=(-?\d+)",dump,re.S)
+                    assert m, dump
+                    return int(m[1]),float(m[2]),int(m[3])
+                initial = select_both()
+                if reopened is not None:
+                    assert (original,initial)==reopened, (original,initial,reopened)
+                    capture(h,"content-both-reopened")
+                    return
+                def choose_color(button):
+                    press("property",button)
+                    dump = request(pipe,74,["ribbon",0,0])
+                    swatches = list(re.finditer(r"[=;][^:;\n]+:(-?\d+),(-?\d+),(\d+),(\d+):0",dump))
+                    assert swatches, dump
+                    swatch = swatches[0 if button == 1 else min(3,len(swatches)-1)]
+                    popup = u.FindWindowExW(None,None,"SumatraAnnotColorPopup",None)
+                    assert popup and swatch, dump
+                    assert u.GetWindowRect(popup,C.byref(rc))
+                    x,y,w,dy = map(int,swatch.groups())
+                    x += w//2
+                    y += dy//2
+                    u.SetCursorPos(x,y)
+                    for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
+                        u.SendMessageW(popup,msg,wp,((y-rc.top)<<16)|(x-rc.left))
+                    time.sleep(.3)
+                    idle()
+                choose_color(1)
+                stroke_changed = select_both()
+                assert stroke_changed[0]!=initial[0] and stroke_changed[1:]==initial[1:], (initial,stroke_changed)
+                choose_color(3)
+                styled = select_both()
+                assert styled[0:2]==stroke_changed[0:2] and styled[2]!=stroke_changed[2], (stroke_changed,styled)
+                invoke("CmdUndo")
+                assert select_both()==stroke_changed
+                invoke("CmdRedo")
+                assert select_both()==styled
+                after = items()
+                capture(h,"content-both-styled")
+                invoke("CmdToggleEditContent")
+                invoke("CmdSaveAnnotations")
+                return after,styled
 
             if stroke:
                 shape = next(e for e in original if e[1] == "path")
@@ -244,7 +355,7 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False):
                     assert {int(m[0]) for m in sizes} == ({0,1} if is_text else set()), dump
                     assert {int(m[0]) for m in rotates} == {0,1}, dump
                     props = re.findall(r"^property=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)",dump,re.M)
-                    assert {int(m[0]) for m in props} == ({0} if is_text else {1}), dump
+                    assert {int(m[0]) for m in props} == ({0,4} if is_text else {3,4}), dump
                     rects = [tuple(map(int,m[1:])) for m in sizes+rotates+props]
                     for i,(x,y,w,hgt) in enumerate(rects):
                         assert w>0 and hgt>0, dump
@@ -388,6 +499,14 @@ if __name__ == "__main__":
         u = api()
         result = run(u,pdf,root/"first")
         run(u,pdf,root/"second",result)
+        grouped = root/"group.pdf"
+        fixture(grouped, group=True)
+        group_result = run(u,grouped,root/"group-first",group=True)
+        run(u,grouped,root/"group-second",group_result,group=True)
+        both_pdf = root/"both.pdf"
+        fixture(both_pdf, both=True)
+        both_result = run(u,both_pdf,root/"both-first",both=True)
+        run(u,both_pdf,root/"both-second",both_result,both=True)
         stroke = root/"stroke.pdf"
         fixture(stroke, stroke=True)
         styled = run(u,stroke,root/"style-first",stroke=True)

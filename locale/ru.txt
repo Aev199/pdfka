@@ -203,4 +203,4 @@ ru:Выноска: укажите наконечник, затем тексто�
 ru:Примечание
 
 :Editing page content: click to select, drag to move, drag a corner to resize, double-click text to change it. Del deletes, Ctrl+Z undoes, Esc leaves.
-ru:Правка PDF: щелчок — выбор, двойной щелчок — текст, перетаскивание — перемещение. Esc — выход.
+ru:Правка PDF: Ctrl+щелчок — выбор нескольких объектов, Ctrl+D — дублирование. Двойной щелчок — текст. Esc — выход.
