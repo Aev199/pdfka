@@ -3140,7 +3140,7 @@ index 28e65a8..e05dc2a 100644
  bool EngineMupdfReplaceImage(EngineBase*, int pageNo, int imageIdx, Str imageData);
  void EngineMupdfSetLayerStates(EngineBase*, Str states);
 diff --git a/src/shared/EngineMupdf.cpp b/src/shared/EngineMupdf.cpp
-index 0442965..036d453 100644
+index 0442965..ea399ed 100644
 --- a/src/shared/EngineMupdf.cpp
 +++ b/src/shared/EngineMupdf.cpp
 @@ -47,6 +47,7 @@ float sumatra_ocr_rotation(fz_context*, const fz_pixmap*, int allocatorActive);
@@ -3297,6 +3297,63 @@ index 0442965..036d453 100644
  RectF EngineMupdf::Transform(const RectF& rect, int pageNo, float zoom, int rotation, bool inverse) {
      if (zoom <= 0) {
          Str name = FilePath();
+@@ -9342,6 +9396,38 @@ static void UnhookAbortedDevices(fz_device* drawDev, fz_device* outer) {
+     }
+ }
+ 
++// While editing transparent FreeText, the native edit control replaces its
++// text box. For a callout, keep the original PDF leader outside that box
++// (including its line ending, color, dash pattern and opacity).
++static void RenderEditedCalloutLeader(fz_context* ctx, pdf_annot* annot, fz_device* dev, fz_cookie* cookie) {
++    if (pdf_annot_type(ctx, annot) != PDF_ANNOT_FREE_TEXT ||
++        pdf_annot_intent(ctx, annot) != PDF_ANNOT_IT_FREETEXT_CALLOUT) {
++        return;
++    }
++    fz_rect box = pdf_annot_rect(ctx, annot);
++    fz_rect outer = fz_expand_rect(fz_union_rect(pdf_bound_annot(ctx, annot), box), 1.f);
++    if (fz_is_empty_rect(box) || fz_is_empty_rect(outer) || fz_is_infinite_rect(outer)) {
++        return;
++    }
++    fz_path* clip = fz_new_path(ctx);
++    fz_try(ctx) {
++        fz_rectto(ctx, clip, outer.x0, outer.y0, outer.x1, outer.y1);
++        fz_rectto(ctx, clip, box.x0, box.y0, box.x1, box.y1);
++        // Even-odd clipping subtracts the text box in page coordinates.
++        fz_clip_path(ctx, dev, clip, 1, fz_identity, fz_infinite_rect);
++        pdf_run_annot(ctx, annot, dev, fz_identity, cookie);
++        if (!RenderAborted(cookie)) {
++            fz_pop_clip(ctx, dev);
++        }
++    }
++    fz_always(ctx) {
++        fz_drop_path(ctx, clip);
++    }
++    fz_catch(ctx) {
++        fz_rethrow(ctx);
++    }
++}
++
+ Pixmap* EngineMupdf::RenderPage(RenderPageArgs& args) {
+     auto* ctx = Ctx();
+     auto pageNo = args.pageNo;
+@@ -9390,7 +9476,7 @@ Pixmap* EngineMupdf::RenderPage(RenderPageArgs& args) {
+     // The "View" rendering (no Print, no hideAnnotations) is what
+     // fz_new_display_list_from_page produces; safe to cache and re-run lock-free.
+     bool useCache = (args.target == RenderTarget::View) && !hideAnnotations;
+-    // the annotation being edited in place is left out; the cached list has it
++    // the annotation being edited in place is fully or partially hidden; the cached list has it
+     pdf_annot* skipAnnot = nullptr;
+ 
+     fz_rect pRect;
+@@ -9536,6 +9622,8 @@ Pixmap* EngineMupdf::RenderPage(RenderPageArgs& args) {
+                 for (pdf_annot* a = pdf_first_annot(ctx, pdfpage); a; a = pdf_next_annot(ctx, a)) {
+                     if (a != skipAnnot) {
+                         pdf_run_annot(ctx, a, dev, fz_identity, fzcookie);
++                    } else {
++                        RenderEditedCalloutLeader(ctx, a, dev, fzcookie);
+                     }
+                 }
+                 pdf_run_page_widgets_with_usage(ctx, pdfpage, dev, fz_identity, usageZ, fzcookie);
 diff --git a/src/shared/MeasurementSnap.h b/src/shared/MeasurementSnap.h
 new file mode 100644
 index 0000000..56c0b02

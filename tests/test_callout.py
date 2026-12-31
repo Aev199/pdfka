@@ -41,13 +41,60 @@ def find_editor(u, canvas, expected):
         if buf.value == expected:
             return child
 
+# Compare the real stroke during editing against the committed native appearance,
+# using the clean page to exclude existing drawing lines. Probe only the half
+# nearest the tip, well away from the editable text box.
+LEADER_CHECK = r"""
+Add-Type -AssemblyName System.Drawing
+$clean = [Drawing.Bitmap]::new($env:PDFKA_CLEAN)
+$editing = [Drawing.Bitmap]::new($env:PDFKA_EDITING)
+$created = [Drawing.Bitmap]::new($env:PDFKA_CREATED)
+try {
+    $r = @($env:PDFKA_PROBE.Split(',') | ForEach-Object { [int]$_ })
+    $expected = 0
+    $visible = 0
+    for ($y=[Math]::Max(0,$r[1]); $y -lt [Math]::Min($created.Height,$r[3]); $y++) {
+        for ($x=[Math]::Max(0,$r[0]); $x -lt [Math]::Min($created.Width,$r[2]); $x++) {
+            $a = $clean.GetPixel($x,$y)
+            $b = $created.GetPixel($x,$y)
+            if ($a.R -lt 235 -or $a.G -lt 235 -or $a.B -lt 235) { continue }
+            if ($b.R -gt 210 -or $b.G -gt 210 -or $b.B -gt 210) { continue }
+            $expected++
+            $c = $editing.GetPixel($x,$y)
+            if ($c.R -le 210 -and $c.G -le 210 -and $c.B -le 210) { $visible++ }
+        }
+    }
+    if ($expected -lt 20 -or $visible -lt 0.8*$expected) {
+        throw "Callout leader not preserved during editing: $visible/$expected pixels"
+    }
+    Write-Host "PASS: native leader visible during editing ($visible/$expected pixels)"
+} finally {
+    $clean.Dispose()
+    $editing.Dispose()
+    $created.Dispose()
+}
+"""
+
+def verify_leader(u, h, canvas, page, tip, box):
+    fr, cr = W.RECT(), W.RECT()
+    assert u.GetWindowRect(h,C.byref(fr)) and u.GetWindowRect(canvas,C.byref(cr))
+    x, y = cr.left-fr.left, cr.top-fr.top
+    mx, my = (tip[0]+box[0])//2, (tip[1]+box[1])//2
+    probe = (x+min(tip[0],mx)-10, y+min(tip[1],my)-10,
+             x+max(tip[0],mx)+10, y+max(tip[1],my)+10)
+    subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command", LEADER_CHECK],
+                   env=dict(os.environ, PDFKA_CLEAN=str(SHOTS/f"callout-clean-{page}.png"),
+                            PDFKA_EDITING=str(SHOTS/f"callout-editing-{page}.png"),
+                            PDFKA_CREATED=str(SHOTS/f"callout-created-{page}.png"),
+                            PDFKA_PROBE=",".join(map(str,probe))), check=True, timeout=30)
+
 def run(u, pdf, profile, saved):
     profile.mkdir()
     name = "pdfka-callout-" + uuid.uuid4().hex
     proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
                              "-dbg-control", name, "-view", "single page", "-zoom", "fitpage", str(pdf)],
                             env=dict(os.environ, SUMATRA_WORKSPACE_PROTOTYPE="1"))
-    timer = threading.Timer(150, proc.kill)
+    timer = threading.Timer(200, proc.kill)
     timer.daemon = True
     timer.start()
     completed = False
@@ -81,12 +128,36 @@ def run(u, pdf, profile, saved):
                     assert actual[0]==5 and actual[-1]==expected[-1]
                     assert abs(actual[1]-expected[1])<.05 and abs(actual[2]-expected[2])<.05
                     capture(h,f"callout-reopened-{page}")
+                    # Double-click the actual persisted text rectangle, change
+                    # it, then cancel; the original contents and tip must stay.
+                    dump = request(pipe, 74, ["callout", 0, 0])
+                    m = re.search(r"type=FreeText page="+str(page)+r" rect=[^\n]+? screen=(-?\d+),(-?\d+),(\d+),(\d+)", dump)
+                    assert m, dump
+                    x, y, w, height = map(int, m.groups())
+                    pos = (x+w//2, y+height//2)
+                    mouse(pos, True)
+                    lp = (pos[1]<<16)|pos[0]
+                    u.SendMessageW(canvas, 0x203, 1, lp) # WM_LBUTTONDBLCLK
+                    u.SendMessageW(canvas, 0x202, 0, lp)
+                    request(pipe, IDLE)
+                    assert editor_state(pipe) == (1, expected[-1])
+                    edit = find_editor(u, canvas, expected[-1])
+                    assert edit
+                    draft = C.create_unicode_buffer("Отменить изменение")
+                    assert u.SendMessageW(edit, 0x000C, 0, C.addressof(draft))
+                    assert editor_state(pipe) == (1, draft.value)
+                    u.SendMessageW(edit, 0x0100, 27, 0) # WM_KEYDOWN Escape
+                    request(pipe, IDLE)
+                    assert editor_state(pipe) == (0, "")
+                    assert callouts(pipe)[page] == actual
+                    capture(h,f"callout-cancelled-{page}")
                     continue
                 rc=W.RECT()
                 assert u.GetWindowRect(canvas,C.byref(rc))
                 w,height=rc.right-rc.left,rc.bottom-rc.top
                 tip=(int(w*.42),int(height*.34))
                 box=(int(w*.54),int(height*.56))
+                capture(h,f"callout-clean-{page}")
                 invoke("CmdCreateAnnotFreeText callout")
                 mouse(tip,True)
                 mouse(box)
@@ -103,6 +174,7 @@ def run(u, pdf, profile, saved):
                 value = C.create_unicode_buffer(note)
                 assert u.SendMessageW(edit, 0x000C, 0, C.addressof(value)), "WM_SETTEXT failed"
                 assert editor_state(pipe) == (1, note), "The live edit box did not receive the text"
+                request(pipe, IDLE)
                 capture(h, f"callout-editing-{page}")
                 u.SendMessageW(edit, 0x0102, 10, 0) # Ctrl+Enter delivered as LF
                 request(pipe, IDLE)
@@ -112,6 +184,7 @@ def run(u, pdf, profile, saved):
                 assert abs(actual[3]-tip[0])<=2 and abs(actual[4]-tip[1])<=2, (actual,tip)
                 result[page]=actual
                 capture(h,f"callout-created-{page}")
+                verify_leader(u, h, canvas, page, tip, box)
             if saved is None:
                 invoke("CmdSaveAnnotations")
             completed = True
@@ -142,4 +215,4 @@ if __name__=="__main__":
         u=api()
         saved=run(u,pdf,root/"first",None)
         run(u,pdf,root/"second",saved)
-    print("PASS: genuine callout placement, text, target on rotated pages, save and reload")
+    print("PASS: genuine callout placement, text, target on rotated pages, visible leader, save, reload and cancel edit")
