@@ -667,6 +667,13 @@ def upstream_release_tests(root):
             # -extract-text is debug-only. Get the reopened page text from
             # the native engine via the Release control channel instead.
             text = script.read_text(encoding="utf-8")
+            # The glyph box is rounded to whole display pixels. Its width
+            # cannot reliably predict a 60 px drag at fit-page zoom.
+            scale = "const zoom = rect[2] / L0[two]!.bbox[2]!;"
+            assert text.count(scale) == 1
+            text = text.replace(scale, r"""const info = await client.waitForRenderIdle();
+            const zoom = Number(/zoomR=([\d.]+)/.exec(info)?.[1]);
+            check(zoom > 0, "Missing render scale: " + info);""")
             call = "const txt = extractPageText(saved, 1);"
             assert text.count(call) == 1
             text = text.replace(call, """const txt = await withApp(saved, async ({client}) => {
