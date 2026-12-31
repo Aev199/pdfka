@@ -118,6 +118,9 @@ def run(u, pdf, profile, saved):
                     u.SendMessageW(canvas,0x201,1,lp)
                     u.SendMessageW(canvas,0x202,0,lp)
                 time.sleep(.25)
+            if saved is not None:
+                # Existing FreeText opens its editor only in markup mode.
+                invoke("CmdToggleEditPDF")
             result={}
             for page in (1,2):
                 if page==2:
@@ -140,7 +143,7 @@ def run(u, pdf, profile, saved):
                     u.SendMessageW(canvas, 0x203, 1, lp) # WM_LBUTTONDBLCLK
                     u.SendMessageW(canvas, 0x202, 0, lp)
                     request(pipe, IDLE)
-                    assert editor_state(pipe) == (1, expected[-1])
+                    assert editor_state(pipe) == (1, expected[-1]), editor_state(pipe)
                     edit = find_editor(u, canvas, expected[-1])
                     assert edit
                     draft = C.create_unicode_buffer("Отменить изменение")

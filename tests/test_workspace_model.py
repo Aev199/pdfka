@@ -91,9 +91,10 @@ int main() {
         assert(commands.count(cmd));
     }
     for (const auto& a : kWorkspaceExtra) check(a);
-    assert(commands.size() == 36);
+    assert(commands.size() == 37);
     assert(commands.count(kWorkspaceArrowCommand));
     assert(commands.count(kWorkspaceCalloutCommand));
+    assert(commands.count(CmdToggleEditContent));
     static_assert(WorkspaceBaseCommand(kWorkspaceCalloutCommand) == CmdCreateAnnotFreeText);
     static_assert(kWorkspaceCalloutCommand < kWorkspaceActionId);
     static_assert(WorkspaceBaseCommand(kWorkspaceArrowCommand) == CmdCreateAnnotLine);
@@ -113,4 +114,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 36 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")
+print("PASS: 37 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")

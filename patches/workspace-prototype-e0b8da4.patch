@@ -1487,7 +1487,7 @@ index 8b7cae2..887c4ed 100644
              // open path from one closed with Ctrl+click (issue #6119). On its
              // own line: readers of the one above anchor at its end.
 diff --git a/src/SumatraPDF.cpp b/src/SumatraPDF.cpp
-index 5a7b9a4..fdb3b97 100644
+index 5a7b9a4..22a6a37 100644
 --- a/src/SumatraPDF.cpp
 +++ b/src/SumatraPDF.cpp
 @@ -1685,6 +1685,7 @@ void ControllerCallbackHandler::PageNoChanged(DocController* ctrl, int pageNo) {
@@ -1664,7 +1664,15 @@ index 5a7b9a4..fdb3b97 100644
          if (win->hwndToolbar) {
              RedrawWindow(win->hwndToolbar, nullptr, nullptr, RDW_ERASE | RDW_INVALIDATE | RDW_ALLCHILDREN);
          }
-@@ -14013,6 +14044,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
+@@ -13485,6 +13516,7 @@ static LRESULT FrameOnCommand(MainWindow* win, HWND hwnd, UINT msg, WPARAM wp, L
+             break;
+ 
+         case CmdToggleEditContent:
++            if (!IsContentEditOn(win) && CanEditContent(win)) SetPdfAnnotationsToolbarEnabled(win, false);
+             ToggleContentEdit(win);
+             break;
+ 
+@@ -14013,6 +14045,18 @@ static void DrawCaptionSysButtonGlyph(HDC hdc, CaptionSysButtonKind kind, Rect r
      gfx.FillPath(&br, &path);
  }
  
@@ -1683,7 +1691,7 @@ index 5a7b9a4..fdb3b97 100644
  static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      int button = bi->id;
      if (!bi->visible) {
-@@ -14036,7 +14079,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14036,7 +14080,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
      gfx.SetSmoothingMode(Gdiplus::SmoothingModeNone);
  
      if (isSysButton) {
@@ -1692,7 +1700,7 @@ index 5a7b9a4..fdb3b97 100644
          SolidBrush bgBrNormal(GdiRgbFromColor(bgc));
          gfx.FillRectangle(&bgBrNormal, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
-@@ -14077,7 +14120,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14077,7 +14121,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          } else if (isClose && (isHot || isPushed)) {
              iconCol = kColWhite;
          } else {
@@ -1701,7 +1709,7 @@ index 5a7b9a4..fdb3b97 100644
          }
  
          // Windows 11 style caption glyphs (Segoe Fluent Icons outlines)
-@@ -14096,7 +14139,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14096,7 +14140,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          int iconPx = DpiScale(kCaptionGlyphDip);
          DrawCaptionSysButtonGlyph(hdc, kind, rc, iconCol, iconPx);
      } else if (button == CB_MENU) {
@@ -1710,7 +1718,7 @@ index 5a7b9a4..fdb3b97 100644
          gfx.FillRectangle(&bgBrMenu, rButton.x, rButton.y, rButton.dx, rButton.dy);
  
          if (win->isMenuOpen) {
-@@ -14110,14 +14153,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14110,14 +14154,14 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
          }
  
          if (buttonRGB != 1) {
@@ -1728,7 +1736,7 @@ index 5a7b9a4..fdb3b97 100644
          u8 r, g, b;
          UnpackColor(c, r, g, b);
          float width = floorf((float)rc.dy / 8.0f);
-@@ -14127,7 +14170,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
+@@ -14127,7 +14171,7 @@ static void DrawCaptionButton(MainWindow* win, HDC hdc, ButtonInfo* bi) {
              gfx.DrawLine(&p, rc.x, rc.y + (i * rc.dy / 2), rc.x + rc.dx, rc.y + (i * rc.dy / 2));
          }
      } else if (button == CB_SYSTEM_MENU) {
@@ -1737,7 +1745,7 @@ index 5a7b9a4..fdb3b97 100644
          gfx.FillRectangle(&bgBrSys, rButton.x, rButton.y, rButton.dx, rButton.dy);
          int xIcon = DpiGetSystemMetrics(SM_CXSMICON);
          int yIcon = DpiGetSystemMetrics(SM_CYSMICON);
-@@ -14287,7 +14330,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14287,7 +14331,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  SetLayout(memDC, 0);
              }
              {
@@ -1746,7 +1754,7 @@ index 5a7b9a4..fdb3b97 100644
                  RECT rcFill = ToRECT(captionArea);
                  HdcFillRect(memDC, ToRect(rcFill), brCap);
                  DeleteObject(brCap);
-@@ -14304,7 +14347,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
+@@ -14304,7 +14348,7 @@ static LRESULT CustomCaptionFrameProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp,
                  title.dx -= 2 * pad;
                  if (!title.IsEmpty()) {
                      SetBkMode(memDC, TRANSPARENT);
@@ -1755,7 +1763,7 @@ index 5a7b9a4..fdb3b97 100644
                      uint flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
                      if (isRtl) {
                          flags |= DT_RIGHT | DT_RTLREADING;
-@@ -14730,7 +14773,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14730,7 +14774,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
          Rect rc = HwndClientRect(hwnd);
          DoubleBuffer buffer(hwnd, rc);
          HDC memDC = buffer.GetDC();
@@ -1764,7 +1772,7 @@ index 5a7b9a4..fdb3b97 100644
          HdcFillRect(memDC, rc, bg);
          DeleteObject(bg);
          for (int i = CB_BTN_FIRST; i < CB_BTN_COUNT; i++) {
-@@ -14772,7 +14815,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
+@@ -14772,7 +14816,7 @@ static LRESULT CALLBACK CaptionOverlayProc(HWND hwnd, UINT msg, WPARAM wp, LPARA
  static void PlaceChromeForCaption(MainWindow* win, bool shown) {
      int capBottom = shown ? win->captionRect.y + win->captionRect.dy : 0;
  
@@ -1774,10 +1782,18 @@ index 5a7b9a4..fdb3b97 100644
          Rect r = ChildPosWithinParent(tb);
          if (shown && HwndIsVisible(tb) && r.y < capBottom) {
 diff --git a/src/Toolbar.cpp b/src/Toolbar.cpp
-index 567a088..3a91652 100644
+index 567a088..59fdbeb 100644
 --- a/src/Toolbar.cpp
 +++ b/src/Toolbar.cpp
-@@ -57,6 +57,11 @@
+@@ -38,6 +38,7 @@
+ #include "MenuDefs.h"
+ #include "SearchAndDDE.h"
+ #include "AnnotEditToolbar.h"
++#include "ContentEditCommon.h"
+ #include "AnnotFilterToolbar.h"
+ #include "Tabs.h"
+ #include "PagePosition.h"
+@@ -57,6 +58,11 @@
  #include "ReadAloud.h"
  #include "Toolbar.h"
  #include "ToolbarCommon.h"
@@ -1789,7 +1805,7 @@ index 567a088..3a91652 100644
  
  // https://docs.microsoft.com/en-us/windows/win32/controls/toolbar-control-reference
  
-@@ -337,6 +342,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
+@@ -337,6 +343,10 @@ static void SetPdfAnnotationsToolbarVisible(MainWindow* win, bool visible) {
      ScheduleUiUpdate(win, kUiForceRelayout | kUiToolbarDirty);
  }
  
@@ -1800,7 +1816,7 @@ index 567a088..3a91652 100644
  // TODO: this is called too often
  // TODO: also set checked state instead of calling SetToolbarButtonCheckedState() all over
  void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
-@@ -354,6 +363,11 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -354,6 +364,11 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
          // by position, not by command availability.
          if (setButtonsVisibility && cmdId != WarningMsgId && cmdId != 0) {
              bool hide = !IsCmdAvailable(win, cmdId, ctx);
@@ -1812,7 +1828,7 @@ index 567a088..3a91652 100644
              visibilityChanged |= SetToolbarButtonHiddenByIdx(win, i, hide);
          }
          if (!HasToolbarButtonContent(tb)) {
-@@ -444,7 +458,15 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -444,7 +459,15 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
          }
      }
  
@@ -1829,7 +1845,7 @@ index 567a088..3a91652 100644
          VirtHost* host = ToolbarHost(win);
          if (host) {
              if (host->vroot) {
-@@ -457,7 +479,7 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
+@@ -457,7 +480,7 @@ void ToolbarUpdateStateForWindow(MainWindow* win, bool setButtonsVisibility) {
  
      // reposition the floating find bar over the search icon (and hide it if the
      // current document doesn't support find) when toolbar buttons change
@@ -1838,7 +1854,15 @@ index 567a088..3a91652 100644
          FindBarReposition(win);
      }
  
-@@ -866,12 +888,42 @@ struct ToolbarZoomButton : VirtButton {
+@@ -508,6 +531,7 @@ void SetPdfAnnotationsToolbarEnabled(MainWindow* win, bool enabled) {
+     if (!ctx.isPdf || !ctx.supportsAnnots) {
+         return;
+     }
++    if (enabled) ExitContentEdit(win);
+     if (win->pdfAnnotationsToolbarEnabled == enabled) {
+         return;
+     }
+@@ -866,12 +890,42 @@ struct ToolbarZoomButton : VirtButton {
  
  // shows the current zoom; on zoom, page and window size changes, since a fit
  // mode's zoom follows the page and the window
@@ -1881,7 +1905,7 @@ index 567a088..3a91652 100644
      TempStr s = ToolbarZoomTextTemp(win);
      if (str::Eq(tb->zoomText->s, s)) {
          return;
-@@ -909,6 +961,22 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
+@@ -909,6 +963,22 @@ static void ApplyToolbarItemColors(VirtCtrl* w) {
      }
  }
  
@@ -1904,7 +1928,7 @@ index 567a088..3a91652 100644
  static void RefreshToolbarIcons(MainWindow* win) {
      ToolbarVirt* tb = win->toolbarVirt;
      if (!tb) {
-@@ -928,7 +996,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+@@ -928,7 +998,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
          if (!HasToolbarButtonContent(bi)) {
              continue;
          }
@@ -1913,7 +1937,7 @@ index 567a088..3a91652 100644
          ib->pixmap = GetCachedPixmapForSvg(svg, sz, sz, fg, TbBgColor());
          ib->pixmapDisabled = GetCachedPixmapForSvg(svg, sz, sz, dis, TbBgColor());
      }
-@@ -946,6 +1014,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
+@@ -946,6 +1016,7 @@ static void RefreshToolbarIcons(MainWindow* win) {
          ib->pixmap = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, fg, TbBgColor());
          ib->pixmapDisabled = GetCachedPixmapForSvg(Str(bi.icon), sz, sz, dis, TbBgColor());
      }
@@ -1921,7 +1945,7 @@ index 567a088..3a91652 100644
      if (tb->pageLabel) {
          tb->pageLabel->SetColor(kColText, TbTextColor());
      }
-@@ -1707,7 +1776,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
+@@ -1707,7 +1778,7 @@ static void OpenHoverDropdown(MainWindow* win, int cmdId) {
      Rect work = GetWorkAreaRect(anchor, nullptr);
      int above = anchor.y - work.y;
      int below = work.Bottom() - anchor.Bottom();
@@ -1930,7 +1954,7 @@ index 567a088..3a91652 100644
      int x = anchor.x;
      if (ev.centerOnButton) {
          x = anchor.x + ((anchor.dx - sz.dx) / 2);
-@@ -2729,6 +2798,359 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
+@@ -2729,6 +2800,360 @@ static VirtCtrl* MakeToolbarSeparator(int rowDy) {
      return sep;
  }
  
@@ -2090,7 +2114,7 @@ index 567a088..3a91652 100644
 +    // Respect permissions, document type and existing tool/command gates.
 +    // Leave the action visible (but gray) when it cannot run.
 +    return ctx->isDocLoaded && ctx->isPdf && IsCmdAvailable(win, cmdId, ctx) && IsCmdEnabled(win, cmdId, ctx) &&
-+           (!IsPlacingAnnotation(win) || cmdId == CmdToggleEditPDF || cmdId == CmdMeasure ||
++           (!IsPlacingAnnotation(win) || cmdId == CmdToggleEditPDF || cmdId == CmdToggleEditContent || cmdId == CmdMeasure ||
 +            CommandUsesPlacementMode(cmdId) || cmdId == CmdAnnotationHighlightBrush);
 +}
 +
@@ -2177,9 +2201,10 @@ index 567a088..3a91652 100644
 +        if (!menu) return;
 +        for (const auto& item : kWorkspaceExtra) {
 +            if (item.command == CmdMergePDF || item.command == CmdZoomToSelection ||
-+                item.command == kWorkspaceArrowCommand || item.command == CmdToggleSplitView)
++                item.command == kWorkspaceArrowCommand || item.command == CmdToggleEditContent || item.command == CmdToggleSplitView)
 +                AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 +            UINT flags = WorkspaceActionEnabled(win, &ctx, item.command) ? MF_STRING : MF_GRAYED;
++            if (item.command == CmdToggleEditContent && IsContentEditOn(win)) flags |= MF_CHECKED;
 +            AppendMenuW(menu, flags, item.command, ToWStrTemp(WorkspaceLabel(item.label, item.labelRu)).s);
 +        }
 +        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -2290,7 +2315,7 @@ index 567a088..3a91652 100644
  static Edit* ToolbarCreateLocationEdit(MainWindow* win, PlatformFont* font, int iconDy);
  
  // (re)build the tree of virtual controls the toolbar is made of, one per button
-@@ -2741,6 +3163,10 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2741,6 +3166,10 @@ static void BuildToolbarLayout(MainWindow* win) {
      VecReset(tb->annotationItems);
      tb->annotationRow = nullptr;
      tb->buttonRow = nullptr;
@@ -2301,7 +2326,7 @@ index 567a088..3a91652 100644
      tb->pageLabel = nullptr;
      tb->pageLabel2 = nullptr;
      tb->pageTotal = nullptr;
-@@ -2750,7 +3176,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2750,7 +3179,7 @@ static void BuildToolbarLayout(MainWindow* win) {
      win->chapterEdit = nullptr;
  
      int cyPad = ToolbarCyPad();
@@ -2310,7 +2335,7 @@ index 567a088..3a91652 100644
      tb->rowDy = ToolbarRowDy(tb->iconSize);
      Color fg = TbTextColor();
      Color dis = TbDisabledColor();
-@@ -2838,7 +3264,7 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2838,7 +3267,7 @@ static void BuildToolbarLayout(MainWindow* win) {
              auto* ib = new VirtIconButton();
              ib->padding = {cyPad, iconPad, cyPad, iconPad};
              ib->hasDropdown = ToolbarHasSplitMenu(bi.cmdId);
@@ -2319,7 +2344,7 @@ index 567a088..3a91652 100644
              ib->pixmap = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, fg, TbBgColor());
              ib->pixmapDisabled = GetCachedPixmapForSvg(svg, tb->iconSize, tb->iconSize, dis, TbBgColor());
              w = ib;
-@@ -2854,6 +3280,22 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2854,6 +3283,22 @@ static void BuildToolbarLayout(MainWindow* win) {
          }
          VecAppend(tb->items, w);
          box->AddChild(w);
@@ -2342,7 +2367,7 @@ index 567a088..3a91652 100644
      }
  
      auto* annotationBox = new HBox();
-@@ -2901,6 +3343,9 @@ static void BuildToolbarLayout(MainWindow* win) {
+@@ -2901,6 +3346,9 @@ static void BuildToolbarLayout(MainWindow* win) {
      root->alignCross = CrossAxisAlign::Stretch;
      int padX = DpiScale(kToolbarRowPadX);
      root->AddChild(new Padding(box, Insets{0, padX, 0, padX}));
@@ -2352,7 +2377,7 @@ index 567a088..3a91652 100644
      tb->annotationRow = new Padding(annotationBox, Insets{0, padX, 0, padX});
      tb->annotationRow->SetVisibility(Visibility::Collapse);
      root->AddChild(tb->annotationRow);
-@@ -2914,7 +3359,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
+@@ -2914,7 +3362,12 @@ static void PaintToolbarBackground(MainWindow*, VirtHostPaintEvent* ev) {
  // the default theme separates the toolbar from the canvas with a hairline.
  // Use the document background, not ThemeEdgeColor: on Light that is #c0c0c0
  // and reads as a dark strip against the page.
@@ -2366,7 +2391,7 @@ index 567a088..3a91652 100644
      if (!IsCurrentThemeDefault() || ThemeColorizeControls()) {
          return;
      }
-@@ -2937,7 +3387,7 @@ void CreateToolbar(MainWindow* win) {
+@@ -2937,7 +3390,7 @@ void CreateToolbar(MainWindow* win) {
      VirtHost::CreateArgs args;
      args.parent = win->hwndFrame;
      args.className = kToolbarHostClass;
@@ -2375,7 +2400,7 @@ index 567a088..3a91652 100644
      args.bgColor = TbBgColor();
      args.isRtl = IsUIRtl();
      args.visible = true;
-@@ -2973,6 +3423,23 @@ void CreateToolbar(MainWindow* win) {
+@@ -2973,6 +3426,23 @@ void CreateToolbar(MainWindow* win) {
      win->hwndToolbar = host->native;
      host->SetFont(tb->platformFont);
  
@@ -2399,7 +2424,7 @@ index 567a088..3a91652 100644
      BuildToolbarLayout(win);
  
      DocController* ctrl = win->ctrl;
-@@ -3008,6 +3475,11 @@ void DestroyToolbar(MainWindow* win) {
+@@ -3008,6 +3478,11 @@ void DestroyToolbar(MainWindow* win) {
      win->hwndToolbar = nullptr;
      // the pending hide timer dies with the host
      win->toolbarOverlayHidePending = false;
@@ -2411,7 +2436,7 @@ index 567a088..3a91652 100644
      delete tb->host;
      delete tb;
  }
-@@ -3033,6 +3505,13 @@ void RebuildToolbarsForLayout() {
+@@ -3033,6 +3508,13 @@ void RebuildToolbarsForLayout() {
  // part of the toolbar, eating the click that dismissed a drop-down menu, and
  // reaching the frame and canvas windows (which are not VirtHosts yet).
  
@@ -2425,7 +2450,7 @@ index 567a088..3a91652 100644
  //--- the frame and the canvas are still plain HWNDs
  
  // canvas rectangle in frame-client coordinates
-@@ -3071,6 +3550,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
+@@ -3071,6 +3553,25 @@ void ToolbarPostCommand(MainWindow* win, int cmdId) {
      HwndPostCommand(win->hwndFrame, cmdId, commandPoint);
  }
  
@@ -2451,7 +2476,7 @@ index 567a088..3a91652 100644
  // Height of the toolbar dx wide: as many rows as the buttons wrap onto, plus
  // the Edit PDF row when it's shown.
  int ToolbarDyForWidth(MainWindow* win, int dx) {
-@@ -3080,6 +3578,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
+@@ -3080,6 +3581,27 @@ int ToolbarDyForWidth(MainWindow* win, int dx) {
      }
      // the Padding around the buttons
      int rowDx = std::max(dx - DpiScale(8), 1);
@@ -2479,7 +2504,7 @@ index 567a088..3a91652 100644
      int dy = std::max(tb->buttonRow->MinIntrinsicHeight(rowDx), tb->rowDy);
      if (tb->annotationRow && tb->annotationRow->GetVisibility() != Visibility::Collapse) {
          dy += tb->rowDy;
-@@ -3217,6 +3736,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3217,6 +3739,11 @@ static bool OnCaptionDrag(MainWindow* win, VirtHostNativeMsg* ev) {
      // layout bounds are physical-left; WM_LBUTTONDOWN x is mirrored on RTL
      Point hitPt = pt;
      UnmirrorRtl(hwnd, hitPt);
@@ -2491,7 +2516,7 @@ index 567a088..3a91652 100644
      VirtCtrl* hit = ToolbarItemFromPoint(win, hitPt);
      if (overChild || (hit && hit->id != 0 && hit->id != PageInfoId)) {
          return false;
-@@ -3252,3 +3776,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
+@@ -3252,3 +3779,31 @@ static void OnToolbarNativeMsg(MainWindow* win, VirtHostNativeMsg* ev) {
  void ToolbarSetNativeHooks(MainWindow* win, VirtHost* host) {
      host->onNativeMsg = MkFunc1(OnToolbarNativeMsg, win);
  }
@@ -2561,10 +2586,10 @@ index 1d87d0b..1926cb3 100644
      ToolbarPageTotal* pageTotal = nullptr;
 diff --git a/src/WorkspaceToolbarModel.h b/src/WorkspaceToolbarModel.h
 new file mode 100644
-index 0000000..3e2febc
+index 0000000..f972607
 --- /dev/null
 +++ b/src/WorkspaceToolbarModel.h
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,110 @@
 +/* License: GPLv3 */
 +
 +#pragma once
@@ -2623,6 +2648,7 @@ index 0000000..3e2febc
 +    {kWorkspaceCalloutCommand, "Callout", "Выноска"},
 +    {CmdCreateAnnotCircle, "Ellipse", "Эллипс"},
 +    {CmdCreateAnnotInk, "Ink", "Карандаш"},
++    {CmdToggleEditContent, "Edit page content", "Редактировать содержимое"},
 +    {CmdToggleSplitView, "Split view", "Два вида"},
 +    {CmdFindInFiles, "Search files", "Поиск в PDF"},
 +    {CmdProperties, "Properties", "Свойства"},

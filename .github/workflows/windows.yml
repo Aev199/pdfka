@@ -58,6 +58,14 @@ jobs:
           node tests/plan.cjs
           python tests/test_callout.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify native page content editing
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          if (!(Test-Path dist/SumatraPDF.exe)) { throw 'Native Release x64 unavailable' }
+          New-Item -ItemType Directory -Force shots | Out-Null
+          python tests/test_content_edit.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
