@@ -38,7 +38,7 @@ test = r'''
 #include "WorkspaceToolbarModel.h"
 
 int main() {
-    static_assert(kWorkspaceActionCount == 16);
+    static_assert(kWorkspaceActionCount == 43);
     static_assert(kWorkspaceActionId > CmdLast + 17);
     static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
     static_assert(!WorkspaceCompact(1100, 1100, false));
@@ -68,7 +68,7 @@ int main() {
     std::set<int> commands;
     auto check = [&](const WorkspaceActionInfo& a) {
         assert(a.label[0] && a.labelRu[0]);
-        assert((a.command > CmdFirst && a.command <= CmdLast) || a.command == kWorkspaceArrowCommand || a.command == kWorkspaceCalloutCommand);
+        assert((a.command > CmdFirst && a.command <= CmdLast) || a.command == kWorkspaceArrowCommand || a.command == kWorkspaceCalloutCommand || a.command == kWorkspaceCompactCommand);
         if (a.command == CmdMeasure) {
             assert(tools.insert(a.measureTool).second);
             commands.insert(a.command);
@@ -77,11 +77,19 @@ int main() {
             assert(commands.insert(a.command).second);
         }
     };
-    for (int i = 0; i < kWorkspaceMore; ++i) {
+    int tabs[WorkspaceTabCount] = {};
+    for (int i = 0; i < kWorkspaceActionCount; ++i) {
         assert(WorkspaceActionIndex(kWorkspaceActionId + i) == i);
         check(kWorkspaceActions[i]);
+        assert(kWorkspaceActions[i].tab >= 0 && kWorkspaceActions[i].tab < WorkspaceTabCount);
+        tabs[kWorkspaceActions[i].tab]++;
     }
-    assert(kWorkspaceActions[kWorkspaceMore].command == 0);
+    int counts[] = {5,12,4,12,3,7};
+    for (int i = 0; i < WorkspaceTabCount; ++i) {
+        assert(tabs[i] == counts[i]);
+        assert(kWorkspaceTabs[i].label[0] && kWorkspaceTabs[i].labelRu[0]);
+    }
+    static_assert(kWorkspaceTabId + WorkspaceTabCount <= CmdFirstCustom);
     assert(WorkspaceActionIndex(kWorkspaceActionId - 1) == -1);
     assert(WorkspaceActionIndex(kWorkspaceActionId + kWorkspaceActionCount) == -1);
     assert(tools == std::set<int>({0,4,5,6}));
@@ -90,8 +98,8 @@ int main() {
                     CmdAnnotationHighlightBrush}) {
         assert(commands.count(cmd));
     }
-    for (const auto& a : kWorkspaceExtra) check(a);
-    assert(commands.size() == 37);
+    for (const auto& a : kWorkspaceExtra) assert(commands.count(a.command));
+    assert(commands.size() == 40);
     assert(commands.count(kWorkspaceArrowCommand));
     assert(commands.count(kWorkspaceCalloutCommand));
     assert(commands.count(CmdToggleEditContent));
@@ -114,4 +122,4 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run([compiler, "-std=c++17", "-Wall", "-Wextra", "-Werror",
                     "-I", str(src), str(tmp / "test.cpp"), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: 37 commands, 4 measurement tools, rail, zoom slider and responsive thresholds.")
+print("PASS: 6 tabs, 43 actions, 40 commands, rail, zoom slider and responsive thresholds.")
