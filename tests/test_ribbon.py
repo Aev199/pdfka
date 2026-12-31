@@ -29,6 +29,20 @@ def state(pipe):
     groups = {int(m[0]): tuple(map(int, m[1:])) for m in re.findall(
         r"group=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)", dump)}
     assert set(tabs) == set(range(len(NAMES))), dump
+    quick = {int(m[0]): tuple(map(int, m[1:])) for m in re.findall(
+        r"quick=(\d+) enabled=\d rect=(-?\d+),(-?\d+),(\d+),(\d+)", dump)}
+    assert set(quick) == {0,1,2}, dump
+    for i,(x,y,w,height) in quick.items():
+        assert x >= 0 and y >= 0 and w > 0 and height > 0, dump
+        for bx,by,bw,bh in list(tabs.values())+[v for j,v in quick.items() if i != j]:
+            assert x+w <= bx or bx+bw <= x or y+height <= by or by+bh <= y, dump
+    drop = re.search(r"dropdown=(\d+),(\d+),(\d+),(\d+)", dump)
+    edit = next((a for a in actions if a[0] == 655), None)
+    assert bool(drop) == bool(edit), dump
+    if edit:
+        dx,dy,dw,dh = map(int,drop.groups())
+        x,y,w,height = edit[4:]
+        assert x+w//2 < dx and dx+dw == x+w and dy == y and height == dh and dw >= 16, dump
     return int(active[1]), tabs, actions, groups
 
 def run(u, pdf, profile):
@@ -156,6 +170,38 @@ def run(u, pdf, profile):
                 tabs, _ = verify(i)
                 if i in (0, 3):
                     capture(h, "ribbon-narrow-" + NAMES[i])
+            # The split arrow must open a native menu, even in the narrow layout.
+            # Post the release because TrackPopupMenu enters a modal loop.
+            click(tabs[0])
+            dump = request(pipe, 74, ["ribbon", 0, 0])
+            x,y,w,dy = map(int,re.search(r"dropdown=(\d+),(\d+),(\d+),(\d+)",dump).groups())
+            x,y = x+w//2,y+dy//2
+            rc = W.RECT()
+            assert u.GetWindowRect(ribbon,C.byref(rc))
+            u.SetCursorPos(rc.left+x,rc.top+y)
+            lp = (y << 16) | x
+            u.SendMessageW(ribbon, 0x200, 0, lp)
+            u.SendMessageW(ribbon, 0x201, 1, lp)
+            u.PostMessageW.argtypes = [W.HWND,W.UINT,W.WPARAM,W.LPARAM]
+            u.PostMessageW.restype = W.BOOL
+            assert u.PostMessageW(ribbon, 0x202, 0, lp)
+            u.GetMenuItemCount.argtypes = [W.HMENU]
+            u.GetMenuItemCount.restype = C.c_int
+            tid = u.GetWindowThreadProcessId(h,None)
+            deadline = time.monotonic()+4
+            menu = None
+            while time.monotonic()<deadline and not menu:
+                popup = u.FindWindowExW(None,None,"#32768",None)
+                while popup:
+                    if u.GetWindowThreadProcessId(popup,None) == tid:
+                        menu = u.SendMessageW(popup,0x01e1,0,0)  # MN_GETHMENU
+                        if menu:
+                            break
+                    popup = u.FindWindowExW(None,popup,"#32768",None)
+                time.sleep(.05)
+            assert menu and u.GetMenuItemCount(menu) == 4, (menu,dump)
+            assert u.PostMessageW(h,0x1f,0,0)  # WM_CANCELMODE
+            print("PASS: native four-item object filter opens on the split arrow")
     except Exception:
         # The screenshot after a layout failure is more valuable than an
         # empty artifact. Do not hide the original assertion if capture fails.

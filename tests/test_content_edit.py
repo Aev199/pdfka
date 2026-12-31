@@ -17,7 +17,7 @@ from test_callout import find_editor
 NEW = "Проверено 2027"
 LINE = re.compile(r"(\d+) (\w+) bbox=([^ ]+) bg=(\d) size=([^ ]+) text='(.*)'")
 
-def fixture(path, stroke=False, group=False, both=False, overlap=False):
+def fixture(path, stroke=False, group=False, both=False, overlap=False, filters=False):
     stream = b"BT /F1 18 Tf 72 700 Td (Original text) Tj ET\nBT /F1 18 Tf 72 650 Td (Keep this line) Tj ET\n0.2 0.4 0.8 rg 72 400 150 70 re f\n"
     if stroke:
         stream = stream.replace(b"0.2 0.4 0.8 rg", b"0.2 0.4 0.8 RG 1 w").replace(b"re f", b"re S")
@@ -28,6 +28,10 @@ def fixture(path, stroke=False, group=False, both=False, overlap=False):
     if overlap:
         stream += (b"0.8 0.2 0.1 rg 72 400 150 70 re f\n"
                    b"0.1 0.8 0.2 rg 110 420 40 25 re f\n")
+    if filters:
+        stream = (b"0.2 0.4 0.8 rg 72 400 150 70 re f\n"
+                  b"q 150 0 0 70 72 400 cm /Im1 Do Q\n"
+                  b"BT /F1 18 Tf 90 425 Td (Original text) Tj ET\n")
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
         b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
@@ -35,6 +39,11 @@ def fixture(path, stroke=False, group=False, both=False, overlap=False):
         b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"endstream",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
     ]
+    if filters:
+        objects[2] = objects[2].replace(b"/Font <<", b"/XObject << /Im1 6 0 R >> /Font <<")
+        objects.append(b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 "
+                       b"/ColorSpace /DeviceRGB /BitsPerComponent 8 /Length 3 >>\n"
+                       b"stream\n\x80\xa0\xc0\nendstream")
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = [0]
     for i, obj in enumerate(objects, 1):
@@ -86,7 +95,7 @@ def check_plan(ce, items, invoke, idle, h, original):
     return moved
 
 
-def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False, both=False, overlap=False, engineering=False):
+def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False, both=False, overlap=False, engineering=False, filters=False):
     profile.mkdir()
     name = "pdfka-content-" + uuid.uuid4().hex
     proc = subprocess.Popen([str(EXE), "-for-testing", "-lang", "ru", "-appdata", str(profile),
@@ -147,6 +156,51 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
                 assert m, dump
                 return int(m[1]), float(m[2])
 
+            if filters:
+                kinds = {e[1]: e[0] for e in original}
+                assert set(kinds) == {"text", "image", "path"} and len(original) == 3, original
+
+                def filter_state(index):
+                    dump = request(pipe, 74, ["ribbon", 0, 0])
+                    assert re.search(rf"\bfilter={index}\b", dump), dump
+
+                def select_filter(index):
+                    assert request(pipe, 74, ["filter", index, 0]) == "OK"
+                    idle()
+                    filter_state(index)
+                    assert "on=1" in ce("state")
+
+                select_filter(1)
+                capture(h, "content-filter-home")
+                assert ce("select", 1, kinds["text"]).startswith("OK")
+                idle()
+                x,y,w,height = map(int, ce("selrect").split()[1:])
+                x += w//2
+                y += height//2
+                assert u.GetWindowRect(canvas, C.byref(rc))
+                u.SetCursorPos(rc.left+x, rc.top+y)
+                lp = (y<<16)|x
+
+                def click_kind(kind):
+                    for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
+                        u.SendMessageW(canvas,msg,wp,lp)
+                    idle()
+                    state = ce("state")
+                    assert re.search(rf"\bsel=1:{kinds[kind]}\b", state), state
+
+                click_kind("text")
+                dump = request(pipe, 74, ["ribbon", 0, 0])
+                assert "active=6" in dump, dump
+                capture(h, "content-filter")
+                for index, kind in [(2,"image"),(3,"path"),(0,"text")]:
+                    select_filter(index)
+                    assert "sel=0:-1" in ce("state"), ce("state")
+                    click_kind(kind)
+                invoke("CmdToggleEditContent")
+                assert "on=0" in ce("state")
+                filter_state(0)
+                return
+
             if overlap:
                 paths = [e for e in original if e[1] == "path"]
                 assert len(paths) == 3, original
@@ -198,7 +252,23 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
                 expected = (first[2][0] + 1, *first[2][1:])
                 assert all(abs(a-b) < .1 for a, b in zip(updated[2], expected)), (first, updated)
                 assert moved == [updated if e == first else e for e in original], moved
-                invoke("CmdUndo")
+                def history(index):
+                    dump = request(pipe, 74, ["ribbon", 0, 0])
+                    m = re.search(rf"quick={index} enabled=1 rect=(\d+),(\d+),(\d+),(\d+)", dump)
+                    assert m, dump
+                    x,y,w,dy = map(int,m.groups())
+                    px,py = x+w//2,y+dy//2
+                    assert u.GetWindowRect(ribbon,C.byref(rc))
+                    u.SetCursorPos(rc.left+px,rc.top+py)
+                    for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
+                        u.SendMessageW(ribbon,msg,wp,(py<<16)|px)
+                    time.sleep(.35)
+                    idle()
+                history(1)
+                assert items() == original
+                history(2)
+                assert items() == moved
+                history(1)
                 assert items() == original
                 return
 
@@ -459,7 +529,7 @@ def run(u, pdf, profile, reopened=None, *, plan=False, stroke=False, group=False
                     assert {int(m[0]) for m in sizes} == ({0,1} if is_text else set()), dump
                     assert {int(m[0]) for m in rotates} == {0,1}, dump
                     props = re.findall(r"^property=(\d+) rect=(-?\d+),(-?\d+),(\d+),(\d+)",dump,re.M)
-                    assert {int(m[0]) for m in props} == ({0,4} if is_text else {3,4}), dump
+                    assert {int(m[0]) for m in props} == ({0,4,5} if is_text else {3,4,5}), dump
                     rects = [tuple(map(int,m[1:])) for m in sizes+rotates+props]
                     for i,(x,y,w,hgt) in enumerate(rects):
                         assert w>0 and hgt>0, dump
@@ -815,11 +885,14 @@ if __name__ == "__main__":
         overlapping = root / "overlap.pdf"
         fixture(overlapping, overlap=True)
         run(u, overlapping, root / "overlap", overlap=True)
+        filtered = root / "filter.pdf"
+        fixture(filtered, filters=True)
+        run(u, filtered, root / "filter", filters=True)
         engineering = root / "engineering.pdf"
         fixture(engineering)
         labels = run(u, engineering, root / "engineering", engineering=True)
         run(u, engineering, root / "engineering-reopen", labels, engineering=True)
-        print("PASS: overlap cycle, isolated nudge and engineering symbols after reopen")
+        print("PASS: type filters, overlap cycle, quick undo/redo, isolated nudge and engineering symbols after reopen")
         upstream_release_tests(root)
     print("PASS: rotated site plan label, marker, neighbors and reopen")
     print("PASS: native text retype, Cyrillic, vector move/scale/nudge/delete, undo/redo and saved PDF round-trip")

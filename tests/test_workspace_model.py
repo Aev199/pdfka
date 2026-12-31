@@ -45,6 +45,9 @@ int main() {
         assert(WorkspaceMeasurement(s, (int)strlen(s), 1, 512) < 0);
     }
     static_assert(kWorkspaceActionCount == 50);
+    static_assert(kPdfkaQuickCount == 3);
+    static_assert(kPdfkaQuick[0].command == CmdSaveAnnotations);
+    static_assert(kPdfkaQuick[1].command == CmdUndo && kPdfkaQuick[2].command == CmdRedo);
     static_assert(kWorkspaceActionId > CmdLast + 17);
     static_assert(kWorkspaceActionId + kWorkspaceActionCount <= CmdFirstCustom);
     static_assert(!WorkspaceCompact(1100, 1100, false));
