@@ -157,12 +157,9 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
 
             ribbon = u.FindWindowExW(h,None,"PDFKA_WORKSPACE",None)
             assert ribbon
-            def resize_text(button, before, delta):
-                line = next(e for e in before if e[1]=="text" and e!=neighbor)
-                ce("select",1,line[0])
-                idle()
+            def press(control,button):
                 dump = request(pipe,74,["ribbon",0,0])
-                match = re.search(rf"sizebutton={button} rect=(\d+,\d+,\d+,\d+)",dump)
+                match = re.search(rf"{control}={button} rect=(\d+,\d+,\d+,\d+)",dump)
                 assert match, dump
                 x,y,w,height = map(int,match[1].split(","))
                 assert w>0 and height>0
@@ -173,6 +170,12 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
                 for msg,wp in [(0x200,0),(0x201,1),(0x202,0)]:
                     u.SendMessageW(ribbon,msg,wp,(y<<16)|x)
                 idle()
+
+            def resize_text(button, before, delta):
+                line = next(e for e in before if e[1]=="text" and e!=neighbor)
+                ce("select",1,line[0])
+                idle()
+                press("sizebutton",button)
                 after = items()
                 updated = next(e for e in after if e[4]==line[4])
                 assert abs(float(updated[3])-float(line[3])-delta)<0.05, (line,updated)
@@ -193,6 +196,21 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             idle()
             assert "sizebutton=" not in request(pipe,74,["ribbon",0,0])
             capture(h, "content-vector-selected")
+            press("tab",0)
+            assert "active=0" in request(pipe,74,["ribbon",0,0])
+            press("tab",6)
+            press("rotate",1)
+            rotated = items()
+            obj = next(e for e in rotated if e[1]=="path")
+            x0,y0,w0,h0 = shape[2]
+            expected_box = (x0+(w0-h0)/2,y0+(h0-w0)/2,h0,w0)
+            assert all(abs(a-b)<0.1 for a,b in zip(obj[2],expected_box)), obj
+            assert rotated == [obj if e==shape else e for e in changed]
+            capture(h,"content-rotated")
+            invoke("CmdUndo")
+            assert items()==changed
+            ce("select",1,shape[0])
+            idle()
             ce("move",1,shape[0],40,25)
             idle()
             moved = items()
@@ -246,6 +264,7 @@ def run(u, pdf, profile, reopened=None, *, plan=False):
             assert len(deleted) == len(resized)-1 and not any(e[1]=="path" for e in deleted), deleted
             assert [e[1:] for e in deleted] == [e[1:] for e in resized if e[1]=="text"], deleted
             assert "sel=0:-1" in ce("state")
+            assert "tab=6 " not in request(pipe,74,["ribbon",0,0])
             capture(h, "content-vector-deleted")
             invoke("CmdUndo")
             assert items() == resized
