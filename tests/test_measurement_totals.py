@@ -21,6 +21,8 @@ fixture = r'''
 #include <vector>
 using Str = std::string;
 template<class T> using Vec = std::vector<T>;
+template<class T> void VecReset(Vec<T>& v){v.clear();}
+template<class T> void VecRemoveAtN(Vec<T>& v,int i,int n){v.erase(v.begin()+i,v.begin()+i+n);}
 using StrVec = std::vector<Str>;
 template<class T> int len(const T& v){return (int)v.size();}
 template<class T> void VecAppend(Vec<T>& v,const T& x){v.push_back(x);}
@@ -45,6 +47,9 @@ fixture += section(code, 'PageMeasurementScale MeasurementScaleForPage(', 'void 
 # The app uses StrVec::Append rather than the standard vector in this one UI helper.
 fixture += section(code, 'PageMeasurementScale MeasurementDisplayScale(', 'TempStr MeasurementNumberTemp(')
 fixture += section(code, 'static double PolygonValue(', '// Close a polygon')
+fixture += 'bool EvalLength(Str, double*) { return false; }\n'
+fixture += section(code, 'int PointsNeeded(', 'double Dist(')
+fixture += section(code, 'bool AddMeasurementPoint(', '// One record per finished measurement')
 fixture += section(code, 'bool MeasurementValue(', 'TempStr MeasurementsCsvTemp')
 fixture += r'''
 Measurement make(MeasureTool t, int page, std::initializer_list<PointF> points) {
@@ -85,6 +90,38 @@ int main() {
     assert(std::abs(mixed.length-3.9)<1e-9);
     assert(std::abs(mixed.perimeter-7)<1e-9);
     assert(std::abs(mixed.area-3.48)<1e-9);
+    // Interleaved sheets, newest first in the UI. Deleting a sheet must
+    // preserve pending input and both page scales.
+    auto count2=count; count2.pageNo=2;
+    state.done={count,length2,volume,count2,length,area};
+    state.RenumberMeasurements();
+    state.nPts=1; state.haveCalib=true;
+    assert(state.JournalIndex(-1)==-1 && state.JournalIndex(6)==-1);
+    assert(state.JournalIndex(0)==5 && state.JournalIndex(5)==0);
+    assert(!state.DeleteMeasurements(3,-1) && !state.DeleteMeasurements(0,6));
+    assert(state.DeleteMeasurements(1,-1));
+    assert(state.done.size()==3 && state.done[0].tool==MeasureTool::Length);
+    assert(state.done[1].number==1 && state.done[2].tool==MeasureTool::Area);
+    for(auto& m:state.done) assert(m.pageNo==2);
+    assert(state.counts==1 && state.nPts==1 && state.haveCalib);
+    assert(!state.DeleteMeasurements(1,-1) && state.RestoreMeasurements());
+    assert(state.done.size()==6 && state.done[2].depth==3 && state.done[3].number==2);
+    assert(!state.RestoreMeasurements());
+    assert(state.DeleteMeasurements(0,state.JournalIndex(2)));
+    assert(state.done.size()==5 && state.done[3].tool==MeasureTool::Length && state.counts==1);
+    assert(state.RestoreMeasurements());
+    assert(state.DeleteMeasurements(0,-1) && state.done.empty() && !state.counts);
+    assert(state.RestoreMeasurements() && state.counts==2);
+    assert(MeasurementScaleForPage(&state,1).scale==0.5 && MeasurementScaleForPage(&state,2).scale==20);
+    assert(state.DeleteMeasurements(1,-1));
+    assert(SetPageMeasurementScale(&state,1,0.5,"m"));
+    assert(!state.RestoreMeasurements());
+    state.nPts=0;
+    assert(state.DeleteMeasurements(0,-1));
+    assert(AddMeasurementPoint(&state,2,{0,0},0,""));
+    assert(AddMeasurementPoint(&state,2,{3,4},0,""));
+    assert(!state.RestoreMeasurements() && state.done.size()==1 && state.done[0].pageNo==2);
+    state.done.clear();
     state.done.push_back(volume);
     assert(SetPageMeasurementScale(&state,1,50,"cm"));
     assert(state.done[0].depth==300);
